@@ -5,16 +5,13 @@
  *
  * Admin = work.designation is "Admin". The check happens in
  * middleware/authMiddleware.js (adminMiddleware), which loads the signed-in user
- * from MySQL and attaches it as req.currentUser.
+ * from MongoDB and attaches it as req.currentUser.
  */
 
 const path = require('path');
 const { unlink } = require('fs/promises');
 
-const { eq } = require('drizzle-orm');
-
-const { db } = require('../../config/db');
-const { users } = require('../../models/model');
+const { User } = require('../../models/model');
 const {
   HttpError,
   asText,
@@ -28,7 +25,8 @@ const UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads');
 /** GET /api/users */
 async function listUsers(req, res, next) {
   try {
-    const rows = await db.select().from(users).orderBy(users.id);
+    // Insertion order, the same order the old auto-increment ids produced.
+    const rows = await User.find().sort({ _id: 1 }).lean();
     res.json({ users: rows.map(toPublicUser) });
   } catch (error) {
     next(error);
@@ -38,8 +36,8 @@ async function listUsers(req, res, next) {
 /** PATCH /api/users/:id  — body: username, password (optional), factory, floor, department, designation */
 async function updateUser(req, res, next) {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id < 1) throw new HttpError(400, 'Invalid user id.');
+    const id = asText(req.params.id);
+    if (!User.base.isValidObjectId(id)) throw new HttpError(400, 'Invalid user id.');
 
     const body = req.body || {};
     const username = asText(body.username);
@@ -58,31 +56,36 @@ async function updateUser(req, res, next) {
 
     const work = readWork(body);
 
-    const [target] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+    const target = await User.findById(id);
     if (!target) throw new HttpError(404, 'User not found.');
 
     // Stops the last admin from locking everyone out by demoting themselves.
-    if (target.id === req.currentUser.id && work.designation.toLowerCase() !== 'admin') {
+    if (String(target._id) === String(req.currentUser._id) && work.designation.toLowerCase() !== 'admin') {
       throw new HttpError(400, 'You cannot remove your own Admin designation.');
     }
 
     if (username !== target.username) {
-      const taken = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.username, username))
-        .limit(1);
+      const taken = await User.findOne({ username, _id: { $ne: target._id } })
+        .select('_id')
+        .lean();
 
-      if (taken.length > 0) throw new HttpError(409, 'That user name is already taken.');
+      if (taken) throw new HttpError(409, 'That user name is already taken.');
     }
 
-    const changes = { username, work };
-    if (password) changes.password = password;
+    target.username = username;
+    target.work = work;
+    if (password) target.password = password;
 
-    await db.update(users).set(changes).where(eq(users.id, id));
+    try {
+      await target.save();
+    } catch (error) {
+      if (error && error.code === 11000) {
+        throw new HttpError(409, 'That user name is already taken.');
+      }
+      throw error;
+    }
 
-    const [row] = await db.select().from(users).where(eq(users.id, id)).limit(1);
-    res.json({ user: toPublicUser(row) });
+    res.json({ user: toPublicUser(target) });
   } catch (error) {
     next(error);
   }
@@ -91,17 +94,17 @@ async function updateUser(req, res, next) {
 /** DELETE /api/users/:id */
 async function deleteUser(req, res, next) {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id < 1) throw new HttpError(400, 'Invalid user id.');
+    const id = asText(req.params.id);
+    if (!User.base.isValidObjectId(id)) throw new HttpError(400, 'Invalid user id.');
 
-    if (id === req.currentUser.id) {
+    if (String(id) === String(req.currentUser._id)) {
       throw new HttpError(400, 'You cannot delete your own account.');
     }
 
-    const [target] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+    const target = await User.findById(id).lean();
     if (!target) throw new HttpError(404, 'User not found.');
 
-    await db.delete(users).where(eq(users.id, id));
+    await User.deleteOne({ _id: target._id });
 
     // Remove the uploaded profile picture too (ignore if the file is already gone).
     if (target.profilePicture) {

@@ -1,16 +1,24 @@
 // frontend/app/layout.js
 
+import { IBM_Plex_Sans } from 'next/font/google';
+
 import './globals.css';
 
+const plex = IBM_Plex_Sans({ subsets: ['latin'], weight: ['400', '500', '600'], display: 'swap' });
+
 export const metadata = {
-  title: 'ERP Authentication',
+  title: 'HKD ERP Suite',
   description: 'User registration and login for the ERP suite.',
 };
 
 export default function RootLayout({ children }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="min-h-screen bg-zinc-100 text-zinc-900 antialiased selection:bg-teal-700/20">{children}</body>
+      <body
+        className={`min-h-screen bg-zinc-100 text-zinc-900 antialiased selection:bg-teal-700/20 ${plex.className}`}
+      >
+        {children}
+      </body>
     </html>
   );
 }

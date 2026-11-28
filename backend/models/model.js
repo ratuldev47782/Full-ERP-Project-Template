@@ -3,89 +3,106 @@
 IMPORTANT AI DEVELOPER INSTRUCTIONS - DATABASE DESIGN
 =========================================================
 
-1. DO NOT create unnecessary MySQL tables.
+1. DO NOT create unnecessary MongoDB collections.
 
-2. Always try to keep the total number of database
-   tables as LOW as reasonably possible.
+2. Always try to keep the total number of collections
+   as LOW as reasonably possible.
 
-3. Do not create separate tables for every small feature
-   or related information.
+3. Do not create separate collections for every small
+   feature or related information.
 
-4. Prefer adding related fields to an existing table
-   whenever it is logically appropriate.
+4. Prefer embedding related fields as subdocuments inside
+   an existing collection whenever it is logically
+   appropriate.
 
-5. Use MySQL JSON columns for nested objects or grouped
-   data when appropriate.
+5. Use nested objects / arrays for grouped data when
+   appropriate.
 
 6. Follow MongoDB-like object-based data structures
    wherever practical.
 
-7. Before creating a new table, ALWAYS check whether
+7. Before creating a new collection, ALWAYS check whether
    the required information can be added to an existing
-   table or stored using a JSON column.
+   document or stored as a nested object.
 
-8. Never create a new table without a clear functional
+8. Never create a new collection without a clear functional
    requirement.
 
-9. Avoid unnecessary relationships, JOIN operations,
-   and overcomplicated database normalization.
+9. Avoid unnecessary references, $lookup operations and
+   overcomplicated normalization.
 
 10. Keep the database schema simple, centralized,
     flexible, and easy to maintain.
 
-11. When modifying the database schema in the future,
-    preserve existing tables and data whenever possible.
+11. When modifying the schema in the future, preserve
+    existing documents and data whenever possible.
 
 12. Do not sacrifice data integrity or create an
-    inefficient structure just to reduce table count.
+    inefficient structure just to reduce collection count.
 
 IMPORTANT:
-MySQL is the required database, but I prefer
-MongoDB-like flexible object structures.
+MongoDB with Mongoose is the required database.
 
-Fewer tables, simpler architecture, and maintainability
+Fewer collections, simpler architecture, and maintainability
 are my primary database design preferences.
 
 AI MUST READ AND FOLLOW THESE INSTRUCTIONS BEFORE
-ADDING, MODIFYING, OR CREATING DATABASE TABLES.
+ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
 =========================================================
 */
 
 /**
  * backend/models/model.js
  *
- * Every table of the project is defined in this single file.
+ * Every Mongoose model of the project is defined in this single file.
  *
- * Current schema: exactly ONE table.
+ * Current schema: exactly ONE collection.
  *
  * users
  * -----
- * id              auto-increment primary key
+ * _id             ObjectId (sent to the browser as `id`)
  * username        unique login name (3-30 chars, validated in the controller)
  * password        plain text for now (temporary local development only)
- * profile_picture public path of the uploaded image, e.g. /uploads/<uuid>.png
- * work            JSON column holding the organisation details as one object:
+ * profilePicture  public path of the uploaded image, e.g. /uploads/<uuid>.png
+ * work            embedded object holding the organisation details:
  *                 { factory, floor, department, designation }
- *                 JSON instead of four extra tables/relations, so more
- *                 work-related fields can be added without new tables.
- * created_at      registration timestamp
+ *                 Embedded instead of separate collections/references, so more
+ *                 work-related fields can be added without new collections.
+ * createdAt       registration timestamp (Mongoose timestamps)
  *
- * Why one table: registration describes a single user. Factory, floor,
+ * Why one collection: registration describes a single user. Factory, floor,
  * department and designation are attributes of that user (not separate
- * entities with their own lifecycle), so a JSON column is the simplest
- * correct structure. Add a new table only for a genuinely new entity.
+ * entities with their own lifecycle), so embedding is the simplest correct
+ * structure. Add a new collection only for a genuinely new entity.
  */
 
-const { int, json, mysqlTable, timestamp, varchar } = require('drizzle-orm/mysql-core');
+const { Schema, model, models } = require('mongoose');
 
-const users = mysqlTable('users', {
-  id: int('id').autoincrement().primaryKey(),
-  username: varchar('username', { length: 60 }).notNull().unique(),
-  password: varchar('password', { length: 255 }).notNull(),
-  profilePicture: varchar('profile_picture', { length: 500 }),
-  // { factory: string, floor: string, department: string, designation: string }
-  work: json('work').notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+const workSchema = new Schema(
+  {
+    factory: { type: String, required: true, trim: true, maxlength: 80 },
+    floor: { type: String, required: true, trim: true, maxlength: 80 },
+    department: { type: String, required: true, trim: true, maxlength: 80 },
+    designation: { type: String, required: true, trim: true, maxlength: 80 },
+  },
+  { _id: false }
+);
 
-module.exports = { users };
+const userSchema = new Schema(
+  {
+    username: { type: String, required: true, unique: true, trim: true, maxlength: 60 },
+    password: { type: String, required: true },
+    profilePicture: { type: String, default: null },
+    work: { type: workSchema, required: true },
+  },
+  {
+    timestamps: { createdAt: 'createdAt', updatedAt: false },
+    collection: 'users',
+    versionKey: false,
+    minimize: false,
+  }
+);
+
+// `unique: true` on username already creates the only index this collection needs.
+
+module.exports = { User: models.User || model('User', userSchema), userSchema, workSchema };

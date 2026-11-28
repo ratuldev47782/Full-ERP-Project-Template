@@ -5,7 +5,6 @@
   "scripts": {
     "install:all": "npm --prefix backend install && npm --prefix frontend install",
     "dev:backend": "npm --prefix backend run dev",
-    "dev:frontend": "npm --prefix frontend run dev",
-    "db:push": "npm --prefix backend run db:push"
+    "dev:frontend": "npm --prefix frontend run dev"
   }
 }

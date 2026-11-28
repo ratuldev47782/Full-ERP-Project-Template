@@ -15,10 +15,8 @@ const { randomUUID } = require('crypto');
 const { mkdir, writeFile } = require('fs/promises');
 
 const multer = require('multer');
-const { eq } = require('drizzle-orm');
 
-const { db } = require('../../config/db');
-const { users } = require('../../models/model');
+const { User } = require('../../models/model');
 
 const UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads');
 const MAX_PICTURE_BYTES = 2 * 1024 * 1024; // 2 MB
@@ -47,9 +45,10 @@ class HttpError extends Error {
 
 const asText = (value) => (typeof value === 'string' ? value.trim() : '');
 
-/** The `work` JSON column may come back as an object or as raw JSON text. */
+/** The embedded `work` object may come back as a Mongoose subdocument. */
 function normalizeWork(value) {
   if (!value) return {};
+  if (typeof value.toObject === 'function') return value.toObject();
   if (typeof value !== 'string') return value;
 
   try {
@@ -64,12 +63,14 @@ const isAdmin = (row) => (normalizeWork(row.work).designation || '').toLowerCase
 
 /** Never send the password to the browser. */
 function toPublicUser(row) {
+  const source = typeof row.toObject === 'function' ? row.toObject() : row;
+
   return {
-    id: row.id,
-    username: row.username,
-    work: normalizeWork(row.work),
-    profilePicture: row.profilePicture ?? null,
-    createdAt: row.createdAt ?? null,
+    id: String(source._id),
+    username: source.username,
+    work: normalizeWork(source.work),
+    profilePicture: source.profilePicture ?? null,
+    createdAt: source.createdAt ?? null,
   };
 }
 
@@ -116,6 +117,9 @@ function readWork(body) {
   return work;
 }
 
+/** True when MongoDB rejected a write because of the unique username index. */
+const isDuplicateUsername = (error) => error && error.code === 11000;
+
 /** POST /api/auth/register */
 async function registerUser(req, res, next) {
   try {
@@ -136,33 +140,29 @@ async function registerUser(req, res, next) {
     const work = readWork(body);
 
     // The designation picked in the form is stored as-is; "Admin" is allowed here.
-    // The API still decides admin rights from the database row, so the browser
+    // The API still decides admin rights from the database document, so the browser
     // cannot grant itself admin by editing localStorage.
     if (work.designation.toLowerCase() === 'admin') work.designation = 'Admin';
 
-    const existing = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.username, username))
-      .limit(1);
-
-    if (existing.length > 0) {
+    const existing = await User.findOne({ username }).select('_id').lean();
+    if (existing) {
       throw new HttpError(409, 'That user name is already taken.');
     }
 
     const profilePicture = await saveProfilePicture(req.file);
 
-    const [result] = await db.insert(users).values({
-      username,
-      password,
-      profilePicture,
-      work,
-    });
-
-    const [row] = await db.select().from(users).where(eq(users.id, result.insertId)).limit(1);
+    let created;
+    try {
+      created = await User.create({ username, password, profilePicture, work });
+    } catch (error) {
+      if (isDuplicateUsername(error)) {
+        throw new HttpError(409, 'That user name is already taken.');
+      }
+      throw error;
+    }
 
     // The browser stores this object in localStorage; no cookie or token.
-    res.status(201).json({ user: toPublicUser(row) });
+    res.status(201).json({ user: toPublicUser(created) });
   } catch (error) {
     next(error);
   }
@@ -179,7 +179,7 @@ async function loginUser(req, res, next) {
       throw new HttpError(400, 'User name and password are required.');
     }
 
-    const [user] = await db.select().from(users).where(eq(users.username, username)).limit(1);
+    const user = await User.findOne({ username }).lean();
 
     if (!user || user.password !== password) {
       throw new HttpError(401, 'Incorrect user name or password.');

@@ -50,7 +50,7 @@ export default function SideNavBar({ user, isAdmin, onSignOut, signingOut }) {
             <img src="/HKD_LOGO.png" alt="HKD logo" className="h-9 w-9 shrink-0 object-contain" />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-zinc-900">HKD Outdoor</p>
-              <p className="text-xs text-zinc-500">Attendance ERP</p>
+              <p className="text-xs text-zinc-500">HKD ERP Suite</p>
             </div>
           </div>
           <button

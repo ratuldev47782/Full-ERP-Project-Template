@@ -3,8 +3,8 @@
 /**
  * backend/server.js
  *
- * Express entry point: middleware, static uploads, all API routes and the
- * central error handler.
+ * Express entry point: middleware, static uploads, all API routes, the
+ * central error handler, and the MongoDB connection.
  */
 
 const path = require('path');
@@ -15,6 +15,7 @@ require('dotenv').config({ path: path.join(__dirname, '.env') });
 const express = require('express');
 const cors = require('cors');
 
+const { connectDB, disconnectDB } = require('./config/db');
 const routes = require('./routes/route');
 const { HttpError } = require('./controllers/userControllers/userController');
 
@@ -65,7 +66,30 @@ app.use((error, req, res, next) => {
   return res.status(500).json({ error: 'Something went wrong. Please try again.' });
 });
 
-app.listen(PORT, () => {
-  console.log(`API running on http://localhost:${PORT}`);
-  console.log(`Allowing frontend origin ${FRONTEND_URL}`);
+/** Connect to MongoDB first, then start accepting requests. */
+async function start() {
+  await connectDB();
+
+  const server = app.listen(PORT, () => {
+    console.log(`API running on http://localhost:${PORT}`);
+    console.log(`Allowing frontend origin ${FRONTEND_URL}`);
+  });
+
+  // Close the HTTP server and the Mongo connection on Ctrl+C / container stop.
+  const shutdown = (signal) => {
+    console.log(`\n${signal} received, shutting down…`);
+    server.close(async () => {
+      await disconnectDB().catch(() => {});
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+start().catch((error) => {
+  console.error('[db] Could not connect to MongoDB:', error.message);
+  console.error('Check MONGODB_URI in backend/.env and that mongod is running.');
+  process.exit(1);
 });

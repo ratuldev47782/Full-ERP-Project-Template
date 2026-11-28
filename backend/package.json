@@ -5,18 +5,13 @@
   "main": "server.js",
   "scripts": {
     "dev": "node --watch server.js",
-    "start": "node server.js ",
-    "db:push": "drizzle-kit push"
+    "start": "node server.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
-    "drizzle-orm": "^0.44.0",
     "express": "^4.21.2",
-    "multer": "^2.0.0",
-    "mysql2": "^3.15.0"
-  },
-  "devDependencies": {
-    "drizzle-kit": "^0.31.0"
+    "mongoose": "^8.9.5",
+    "multer": "^2.0.0"
   }
 }
