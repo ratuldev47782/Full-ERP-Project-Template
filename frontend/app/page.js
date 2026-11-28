@@ -14,7 +14,7 @@ function Home({ user }) {
   ];
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
+    <div className="w-full space-y-4">
       <div>
         <h2 className="text-2xl font-semibold text-zinc-900">Welcome, {user.username}</h2>
         <p className="mt-0.5 text-sm text-zinc-500">You are signed in.</p>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, Pencil, Search, Trash2, X } from 'lucide-react';
 
-import AppShell, { API_URL } from '../components/AppShell';
+import AppShell, { API_URL } from '../../components/AppShell';
 
 // Same dropdown values as the register page (both list "Admin").
 const FACTORIES = ['Main Factory', 'Unit 2', 'Unit 3', 'Corporate Office'];
@@ -345,7 +345,7 @@ function ManageUsers({ user: me, isAdmin }) {
 
   if (!isAdmin) {
     return (
-      <div className="mx-auto max-w-4xl space-y-4">
+      <div className="w-full space-y-4">
         <h2 className="text-2xl font-semibold text-zinc-900">Manage users</h2>
         <div
           role="alert"
@@ -358,7 +358,7 @@ function ManageUsers({ user: me, isAdmin }) {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
+    <div className="w-full space-y-4">
       <div>
         <h2 className="text-2xl font-semibold text-zinc-900">Manage users</h2>
         <p className="mt-0.5 text-sm text-zinc-500 tabular-nums">{rows.length} registered users</p>

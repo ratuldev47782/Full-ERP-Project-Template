@@ -9,17 +9,35 @@ const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 
 const initials = (username = '') => username.slice(0, 2).toUpperCase();
 
-// `adminOnly` links are hidden for everyone whose designation is not Admin.
-const LINKS = [
-  { href: '/', label: 'Dashboard', icon: Home },
-  { href: '/users', label: 'Manage users', icon: Users, adminOnly: true },
-];
+const LINKS = [{ href: '/', label: 'Dashboard', icon: Home }];
+
+// Pinned to the bottom of the sidebar and hidden for everyone whose designation is not Admin.
+const ADMIN_LINKS = [{ href: '/users', label: 'Manage users', icon: Users }];
 
 export default function SideNavBar({ user, isAdmin, onSignOut, signingOut }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
-  const links = LINKS.filter((link) => !link.adminOnly || isAdmin);
+  const renderLink = ({ href, label, icon: LinkIcon }) => {
+    const active = href === '/' ? pathname === '/' : pathname.startsWith(href);
+
+    return (
+      <Link
+        key={href}
+        href={href}
+        onClick={() => setOpen(false)}
+        aria-current={active ? 'page' : undefined}
+        className={`flex items-center gap-2.5 rounded-md border-l-2 px-3 py-2 text-sm font-medium ${focus} ${
+          active
+            ? 'border-teal-800 bg-zinc-50 text-teal-900'
+            : 'border-transparent text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'
+        }`}
+      >
+        <LinkIcon className="h-4 w-4" aria-hidden="true" />
+        {label}
+      </Link>
+    );
+  };
 
   return (
     <>
@@ -65,27 +83,15 @@ export default function SideNavBar({ user, isAdmin, onSignOut, signingOut }) {
 
         {/* Links */}
         <nav className="flex-1 space-y-1 overflow-auto p-3" aria-label="Main">
-          {links.map(({ href, label, icon: LinkIcon }) => {
-            const active = href === '/' ? pathname === '/' : pathname.startsWith(href);
-
-            return (
-              <Link
-                key={href}
-                href={href}
-                onClick={() => setOpen(false)}
-                aria-current={active ? 'page' : undefined}
-                className={`flex items-center gap-2.5 rounded-md border-l-2 px-3 py-2 text-sm font-medium ${focus} ${
-                  active
-                    ? 'border-teal-800 bg-zinc-50 text-teal-900'
-                    : 'border-transparent text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'
-                }`}
-              >
-                <LinkIcon className="h-4 w-4" aria-hidden="true" />
-                {label}
-              </Link>
-            );
-          })}
+          {LINKS.map(renderLink)}
         </nav>
+
+        {/* Bottom links */}
+        {isAdmin ? (
+          <nav className="space-y-1 border-t border-zinc-200 p-3" aria-label="Administration">
+            {ADMIN_LINKS.map(renderLink)}
+          </nav>
+        ) : null}
 
         {/* Current user + sign out */}
         <div className="border-t border-zinc-200 p-3">
