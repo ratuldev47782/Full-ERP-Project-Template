@@ -56,10 +56,10 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  *
  * Every Mongoose model of the project is defined in this single file.
  *
- * Current schema: exactly ONE collection.
+ * Current schema: TWO collections.
  *
- * users
- * -----
+ * 1) users
+ * --------
  * _id             ObjectId (sent to the browser as `id`)
  * username        unique login name (3-30 chars, validated in the controller)
  * email           unique, stored lower-case
@@ -76,9 +76,38 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * Why one collection: registration describes a single user. Branch, floor,
  * department and role are attributes of that user (not separate entities with
  * their own lifecycle), so embedding is the simplest correct structure.
+ *
+ * 2) r&d-Styles  (R&D Style List)
+ * -------------------------------
+ * _id             ObjectId (sent to the browser as `id`)
+ * customer, brandName, buyerDeveloper, hkdDeveloper
+ * season          combined label, e.g. "Fall/Winter 2027"
+ * seasonType      e.g. "Fall/Winter"
+ * year            e.g. "2027"
+ * registeredBy    embedded { userId, username }, set by the server from the
+ *                 signed-in user (never trusted from the browser)
+ * styleNo         development style no, stored upper-case
+ * description     style / product description
+ * modelCode, colorName, productType, sampleType
+ * orderDate, submissionDate
+ * orderQty        sample order quantity
+ * sizes           embedded array of { size, qty } (size breakdown)
+ * image           public path of the uploaded image, e.g. /uploads/<uuid>.jpg
+ * createdAt       creation timestamp
+ *
+ * Mongo collection name: 'r&d-Styles' (model name: Style).
+ * Why a second collection: a development style is its own business record
+ * with its own lifecycle (many styles per user, listed and searched on their
+ * own). The size breakdown and the registering user are embedded, so no
+ * further collections or $lookup operations are needed. One style no may have
+ * several colors, so uniqueness is on styleNo + colorName.
  */
 
 const { Schema, model, models } = require('mongoose');
+
+/* ------------------------------------------------------------------ */
+/* users                                                              */
+/* ------------------------------------------------------------------ */
 
 const workSchema = new Schema(
   {
@@ -110,4 +139,67 @@ const userSchema = new Schema(
 
 // The `unique: true` options above create the only indexes this collection needs.
 
-module.exports = { User: models.User || model('User', userSchema), userSchema, workSchema };
+/* ------------------------------------------------------------------ */
+/* styles                                                             */
+/* ------------------------------------------------------------------ */
+
+const sizeSchema = new Schema(
+  {
+    size: { type: String, required: true, trim: true, maxlength: 30 },
+    qty: { type: Number, required: true, min: 1 },
+  },
+  { _id: false }
+);
+
+const registeredBySchema = new Schema(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    username: { type: String, required: true, trim: true },
+  },
+  { _id: false }
+);
+
+const styleSchema = new Schema(
+  {
+    customer: { type: String, required: true, trim: true, maxlength: 80 },
+    brandName: { type: String, required: true, trim: true, maxlength: 80 },
+    season: { type: String, required: true, trim: true, maxlength: 60 },
+    seasonType: { type: String, required: true, trim: true, maxlength: 40 },
+    year: { type: String, required: true, trim: true, maxlength: 4 },
+    buyerDeveloper: { type: String, required: true, trim: true, maxlength: 80 },
+    hkdDeveloper: { type: String, required: true, trim: true, maxlength: 80 },
+    registeredBy: { type: registeredBySchema, required: true },
+    styleNo: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    description: { type: String, trim: true, default: '', maxlength: 500 },
+    modelCode: { type: String, required: true, trim: true, maxlength: 60 },
+    colorName: { type: String, required: true, trim: true, maxlength: 80 },
+    productType: { type: String, required: true, trim: true, maxlength: 60 },
+    sampleType: { type: String, required: true, trim: true, maxlength: 60 },
+    orderDate: { type: Date, required: true },
+    submissionDate: { type: Date, required: true },
+    orderQty: { type: Number, required: true, min: 1 },
+    sizes: {
+      type: [sizeSchema],
+      validate: { validator: (v) => Array.isArray(v) && v.length > 0, message: 'Add at least one size with a quantity.' },
+    },
+    image: { type: String, default: null },
+  },
+  {
+    timestamps: { createdAt: 'createdAt', updatedAt: false },
+    collection: 'r&d-Styles',
+    versionKey: false,
+    minimize: false,
+  }
+);
+
+// One style no can have many colors, but each color only once.
+styleSchema.index({ styleNo: 1, colorName: 1 }, { unique: true });
+
+module.exports = {
+  User: models.User || model('User', userSchema),
+  Style: models.Style || model('Style', styleSchema),
+  userSchema,
+  workSchema,
+  styleSchema,
+  sizeSchema,
+};

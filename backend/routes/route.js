@@ -9,7 +9,8 @@ const express = require('express');
 
 const userController = require('../controllers/userControllers/userController');
 const adminController = require('../controllers/userControllers/adminController');
-const { adminMiddleware } = require('../middleware/authMiddleware');
+const styleController = require('../controllers/DevelopmentControllers/styleController');
+const { authMiddleware, adminMiddleware } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
@@ -21,5 +22,11 @@ router.post('/auth/login', userController.loginUser);
 router.get('/users', adminMiddleware, adminController.listUsers);
 router.patch('/users/:id', adminMiddleware, adminController.updateUser);
 router.delete('/users/:id', adminMiddleware, adminController.deleteUser);
+
+// ---- Development: R&D Style List (any signed-in user) ----
+// '/styles/check' must stay above any future '/styles/:id' route.
+router.get('/styles/check', authMiddleware, styleController.checkStyle);
+router.get('/styles', authMiddleware, styleController.listStyles);
+router.post('/styles', authMiddleware, styleController.uploadStyleImage, styleController.createStyle);
 
 module.exports = router;
