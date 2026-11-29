@@ -62,28 +62,30 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * -----
  * _id             ObjectId (sent to the browser as `id`)
  * username        unique login name (3-30 chars, validated in the controller)
+ * email           unique, stored lower-case
+ * employeeId      unique, stored upper-case
+ * phone           phone number
  * password        plain text for now (temporary local development only)
  * profilePicture  public path of the uploaded image, e.g. /uploads/<uuid>.png
  * work            embedded object holding the organisation details:
- *                 { factory, floor, department, designation }
+ *                 { branch, floor, department, role }
  *                 Embedded instead of separate collections/references, so more
  *                 work-related fields can be added without new collections.
  * createdAt       registration timestamp (Mongoose timestamps)
  *
- * Why one collection: registration describes a single user. Factory, floor,
- * department and designation are attributes of that user (not separate
- * entities with their own lifecycle), so embedding is the simplest correct
- * structure. Add a new collection only for a genuinely new entity.
+ * Why one collection: registration describes a single user. Branch, floor,
+ * department and role are attributes of that user (not separate entities with
+ * their own lifecycle), so embedding is the simplest correct structure.
  */
 
 const { Schema, model, models } = require('mongoose');
 
 const workSchema = new Schema(
   {
-    factory: { type: String, required: true, trim: true, maxlength: 80 },
+    branch: { type: String, required: true, trim: true, maxlength: 80 },
     floor: { type: String, required: true, trim: true, maxlength: 80 },
     department: { type: String, required: true, trim: true, maxlength: 80 },
-    designation: { type: String, required: true, trim: true, maxlength: 80 },
+    role: { type: String, required: true, trim: true, maxlength: 80 },
   },
   { _id: false }
 );
@@ -91,6 +93,9 @@ const workSchema = new Schema(
 const userSchema = new Schema(
   {
     username: { type: String, required: true, unique: true, trim: true, maxlength: 60 },
+    email: { type: String, required: true, unique: true, trim: true, lowercase: true, maxlength: 120 },
+    employeeId: { type: String, required: true, unique: true, trim: true, uppercase: true, maxlength: 30 },
+    phone: { type: String, required: true, trim: true, maxlength: 20 },
     password: { type: String, required: true },
     profilePicture: { type: String, default: null },
     work: { type: workSchema, required: true },
@@ -103,6 +108,6 @@ const userSchema = new Schema(
   }
 );
 
-// `unique: true` on username already creates the only index this collection needs.
+// The `unique: true` options above create the only indexes this collection needs.
 
 module.exports = { User: models.User || model('User', userSchema), userSchema, workSchema };

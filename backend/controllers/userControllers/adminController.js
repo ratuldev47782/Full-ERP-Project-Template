@@ -3,9 +3,9 @@
  *
  * Admin-only user management: list users and edit/delete a user.
  *
- * Admin = work.designation is "Admin". The check happens in
- * middleware/authMiddleware.js (adminMiddleware), which loads the signed-in user
- * from MongoDB and attaches it as req.currentUser.
+ * Admin = work.role is one of ADMIN_ROLES (see userController.js). The check
+ * happens in middleware/authMiddleware.js (adminMiddleware), which loads the
+ * signed-in user from MongoDB and attaches it as req.currentUser.
  */
 
 const path = require('path');
@@ -15,9 +15,13 @@ const { User } = require('../../models/model');
 const {
   HttpError,
   asText,
+  isAdminRole,
   readWork,
+  readIdentity,
+  findConflict,
+  duplicateError,
+  isDuplicateKey,
   toPublicUser,
-  USERNAME_PATTERN,
 } = require('./userController');
 
 const UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads');
@@ -25,7 +29,6 @@ const UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads');
 /** GET /api/users */
 async function listUsers(req, res, next) {
   try {
-    // Insertion order, the same order the old auto-increment ids produced.
     const rows = await User.find().sort({ _id: 1 }).lean();
     res.json({ users: rows.map(toPublicUser) });
   } catch (error) {
@@ -33,22 +36,17 @@ async function listUsers(req, res, next) {
   }
 }
 
-/** PATCH /api/users/:id  — body: username, password (optional), factory, floor, department, designation */
+/** PATCH /api/users/:id — body: username, email, employeeId, phone, password (optional), branch, floor, department, role */
 async function updateUser(req, res, next) {
   try {
     const id = asText(req.params.id);
     if (!User.base.isValidObjectId(id)) throw new HttpError(400, 'Invalid user id.');
 
     const body = req.body || {};
-    const username = asText(body.username);
     const password = typeof body.password === 'string' ? body.password : '';
 
-    if (!USERNAME_PATTERN.test(username)) {
-      throw new HttpError(
-        400,
-        'User name must be 3-30 characters and use only letters, numbers, dots, dashes or underscores.'
-      );
-    }
+    const identity = readIdentity(body);
+
     // Blank password = keep the current one.
     if (password && password.length < 6) {
       throw new HttpError(400, 'Password must be at least 6 characters long.');
@@ -59,29 +57,25 @@ async function updateUser(req, res, next) {
     const target = await User.findById(id);
     if (!target) throw new HttpError(404, 'User not found.');
 
-    // Stops the last admin from locking everyone out by demoting themselves.
-    if (String(target._id) === String(req.currentUser._id) && work.designation.toLowerCase() !== 'admin') {
-      throw new HttpError(400, 'You cannot remove your own Admin designation.');
+    // Stops an admin from locking everyone out by demoting themselves.
+    if (String(target._id) === String(req.currentUser._id) && !isAdminRole(work.role)) {
+      throw new HttpError(400, 'You cannot remove your own admin role.');
     }
 
-    if (username !== target.username) {
-      const taken = await User.findOne({ username, _id: { $ne: target._id } })
-        .select('_id')
-        .lean();
+    const conflict = await findConflict(identity, target._id);
+    if (conflict) throw new HttpError(409, conflict);
 
-      if (taken) throw new HttpError(409, 'That user name is already taken.');
-    }
-
-    target.username = username;
+    target.username = identity.username;
+    target.email = identity.email;
+    target.employeeId = identity.employeeId;
+    target.phone = identity.phone;
     target.work = work;
     if (password) target.password = password;
 
     try {
       await target.save();
     } catch (error) {
-      if (error && error.code === 11000) {
-        throw new HttpError(409, 'That user name is already taken.');
-      }
+      if (isDuplicateKey(error)) throw duplicateError(error);
       throw error;
     }
 

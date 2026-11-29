@@ -1,5 +1,3 @@
-// frontend/app/(Auth-Pages)/register/page.js
-
 'use client';
 
 import Link from 'next/link';
@@ -10,34 +8,50 @@ import { Loader2 } from 'lucide-react';
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
 // Dropdown options live here (no separate options file / collection).
-const FACTORIES = ['Main Factory', 'Unit 2', 'Unit 3', 'Corporate Office'];
-const FLOORS = ['Ground Floor', '1st Floor', '2nd Floor', '3rd Floor', '4th Floor'];
-const DEPARTMENTS = [
-  'Production',
-  'Quality Assurance',
-  'Maintenance',
-  'Store & Inventory',
-  'Human Resources',
-  'Accounts & Finance',
-  'Information Technology',
-  'Sales & Marketing',
-];
-const DESIGNATIONS = [
+const BRANCHES = ['K-1', 'K-2', 'K-3'];
+const DEPARTMENTS = ['Sales', 'MC', 'CAD', 'Store', 'MIS', 'Production', 'Cutting', 'Quality', 'Finishing'];
+const ROLES = [
   'Operator',
-  'Senior Operator',
-  'Technician',
+  'Helper',
   'Supervisor',
+  'Data Tracker',
+  'MTO',
+  'Technician',
   'Executive',
+  'PM',
   'Senior Executive',
   'Assistant Manager',
   'Manager',
-  'General Manager',
-  'Admin',
+  'Senior Manager',
+  'AGM',
+  'DGM',
+  'GM',
+  'MD',
+  'COO',
+  'President',
+  'Chairman',
+  'Admin'
 ];
+const FLOORS = ['A-2', 'B-2', 'A-3', 'B-3', 'A-4', 'B-4', 'A-5', 'B-5', 'A-6', 'B-6'];
 
 const PICTURE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const MAX_PICTURE_BYTES = 2 * 1024 * 1024;
-const EMPTY_FORM = { username: '', password: '', factory: '', floor: '', department: '', designation: '' };
+const EMPTY_FORM = {
+  username: '',
+  email: '',
+  employeeId: '',
+  phone: '',
+  password: '',
+  branch: '',
+  floor: '',
+  department: '',
+  role: '',
+};
+
+const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{3,30}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMPLOYEE_ID_PATTERN = /^[a-zA-Z0-9._/-]{2,30}$/;
+const PHONE_PATTERN = /^\+?[0-9][0-9\s-]{6,18}$/;
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700/40';
 const inputCls =
@@ -128,13 +142,22 @@ export default function RegisterPage() {
   const validate = () => {
     const errors = {};
 
-    if (!/^[a-zA-Z0-9._-]{3,30}$/.test(form.username.trim())) {
+    if (!USERNAME_PATTERN.test(form.username.trim())) {
       errors.username = 'Use 3-30 letters, numbers, dots, dashes or underscores.';
+    }
+    if (!EMAIL_PATTERN.test(form.email.trim())) {
+      errors.email = 'Enter a valid email address.';
+    }
+    if (!EMPLOYEE_ID_PATTERN.test(form.employeeId.trim())) {
+      errors.employeeId = 'Use 2-30 letters, numbers, dots, dashes or slashes.';
+    }
+    if (!PHONE_PATTERN.test(form.phone.trim())) {
+      errors.phone = 'Enter a valid phone number, e.g. +8801XXXXXXXXX.';
     }
     if (form.password.length < 6) {
       errors.password = 'Password must be at least 6 characters long.';
     }
-    ['factory', 'floor', 'department', 'designation'].forEach((field) => {
+    ['branch', 'floor', 'department', 'role'].forEach((field) => {
       if (!form[field]) errors[field] = 'This field is required.';
     });
 
@@ -152,11 +175,14 @@ export default function RegisterPage() {
     try {
       const payload = new FormData();
       payload.append('username', form.username.trim());
+      payload.append('email', form.email.trim());
+      payload.append('employeeId', form.employeeId.trim());
+      payload.append('phone', form.phone.trim());
       payload.append('password', form.password);
-      payload.append('factory', form.factory);
+      payload.append('branch', form.branch);
       payload.append('floor', form.floor);
       payload.append('department', form.department);
-      payload.append('designation', form.designation);
+      payload.append('role', form.role);
       if (picture) payload.append('profilePicture', picture);
 
       const response = await fetch(`${API_URL}/api/auth/register`, {
@@ -179,10 +205,35 @@ export default function RegisterPage() {
   };
 
   const selects = [
-    { id: 'factory', label: 'Factory', options: FACTORIES, placeholder: 'Select factory' },
+    { id: 'branch', label: 'Branch', options: BRANCHES, placeholder: 'Select branch' },
     { id: 'floor', label: 'Floor', options: FLOORS, placeholder: 'Select floor' },
     { id: 'department', label: 'Department', options: DEPARTMENTS, placeholder: 'Select department' },
-    { id: 'designation', label: 'Designation', options: DESIGNATIONS, placeholder: 'Select designation' },
+    { id: 'role', label: 'Role', options: ROLES, placeholder: 'Select role' },
+  ];
+
+  const textFields = [
+    {
+      id: 'username',
+      label: 'User name',
+      placeholder: 'e.g. rahim.ahmed',
+      autoComplete: 'username',
+      autoFocus: true,
+    },
+    {
+      id: 'email',
+      label: 'Email address',
+      type: 'email',
+      placeholder: 'name@company.com',
+      autoComplete: 'email',
+    },
+    { id: 'employeeId', label: 'Employee ID', placeholder: 'e.g. HKD-1024', autoComplete: 'off' },
+    {
+      id: 'phone',
+      label: 'Phone number',
+      type: 'tel',
+      placeholder: '+8801XXXXXXXXX',
+      autoComplete: 'tel',
+    },
   ];
 
   return (
@@ -201,9 +252,7 @@ export default function RegisterPage() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/HKD_LOGO.png" alt="HKD logo" className="h-10 w-10 shrink-0 object-contain" />
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold text-zinc-900">
-                HKD OUTDOOR INNOVATIONS LTD
-              </h1>
+              <h1 className="truncate text-sm font-semibold text-zinc-900">HKD OUTDOOR INNOVATIONS LTD</h1>
               <p className="text-xs text-zinc-500">HKD ERP</p>
             </div>
           </div>
@@ -228,28 +277,31 @@ export default function RegisterPage() {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="username" className={labelCls}>
-                  User name
-                </label>
-                <input
-                  id="username"
-                  placeholder="e.g. rahim.ahmed"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  autoFocus
-                  value={form.username}
-                  onChange={update('username')}
-                  disabled={loading}
-                  aria-invalid={fieldErrors.username ? 'true' : undefined}
-                  aria-describedby={fieldErrors.username ? 'username-error' : undefined}
-                  className={fieldErrors.username ? inputBad : inputCls}
-                />
-                <FieldError id="username-error">{fieldErrors.username}</FieldError>
-              </div>
+              {textFields.map((field) => (
+                <div key={field.id}>
+                  <label htmlFor={field.id} className={labelCls}>
+                    {field.label}
+                  </label>
+                  <input
+                    id={field.id}
+                    type={field.type || 'text'}
+                    placeholder={field.placeholder}
+                    autoComplete={field.autoComplete}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    autoFocus={field.autoFocus}
+                    value={form[field.id]}
+                    onChange={update(field.id)}
+                    disabled={loading}
+                    aria-invalid={fieldErrors[field.id] ? 'true' : undefined}
+                    aria-describedby={fieldErrors[field.id] ? `${field.id}-error` : undefined}
+                    className={fieldErrors[field.id] ? inputBad : inputCls}
+                  />
+                  <FieldError id={`${field.id}-error`}>{fieldErrors[field.id]}</FieldError>
+                </div>
+              ))}
 
-              <div>
+              <div className="sm:col-span-2">
                 <label htmlFor="password" className={labelCls}>
                   Password
                 </label>

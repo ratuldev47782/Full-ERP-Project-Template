@@ -7,10 +7,15 @@ const initials = (username = '') => username.slice(0, 2).toUpperCase();
 function Home({ user }) {
   const work = user.work ?? {};
   const details = [
-    { label: 'Factory', value: work.factory },
+    { label: 'Branch', value: work.branch },
     { label: 'Floor', value: work.floor },
     { label: 'Department', value: work.department },
-    { label: 'Designation', value: work.designation },
+    { label: 'Role', value: work.role },
+  ];
+  const contact = [
+    { label: 'Employee ID', value: user.employeeId },
+    { label: 'Email address', value: user.email },
+    { label: 'Phone number', value: user.phone },
   ];
 
   return (
@@ -43,6 +48,15 @@ function Home({ user }) {
             </p>
           </div>
         </div>
+
+        <dl className="grid grid-cols-1 gap-px border-b border-zinc-200 bg-zinc-200 sm:grid-cols-3">
+          {contact.map((item) => (
+            <div key={item.label} className="min-w-0 bg-white px-3 py-2">
+              <dt className="text-xs text-zinc-500">{item.label}</dt>
+              <dd className="mt-0.5 truncate text-sm font-semibold text-zinc-900">{item.value || '—'}</dd>
+            </div>
+          ))}
+        </dl>
 
         <dl className="grid grid-cols-2 gap-px bg-zinc-200 sm:grid-cols-4">
           {details.map((detail) => (

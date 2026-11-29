@@ -3,7 +3,7 @@
  *
  * User logic: registration (with profile picture upload) and login.
  *
- * No tokens, cookies or sessions. Login simply checks the user name and
+ * No tokens, cookies or sessions. Login simply checks the identifier and
  * password and returns the user object; the browser keeps it in localStorage.
  *
  * NOTE: passwords are stored and compared as plain text on purpose. This is a
@@ -26,12 +26,49 @@ const PICTURE_EXTENSIONS = {
   'image/webp': '.webp',
   'image/gif': '.gif',
 };
+
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{3,30}$/;
-const WORK_FIELDS = {
-  factory: 'Factory',
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMPLOYEE_ID_PATTERN = /^[a-zA-Z0-9._/-]{2,30}$/;
+const PHONE_PATTERN = /^\+?[0-9][0-9\s-]{6,18}$/;
+
+/** Allowed dropdown values. Keep in sync with the register and users pages. */
+const OPTIONS = {
+  branch: ['K-1', 'K-2', 'K-3'],
+  department: ['Sales', 'MC', 'CAD', 'Store', 'MIS', 'Production', 'Cutting', 'Quality', 'Finishing'],
+  role: [
+    'Operator',
+    'Helper',
+    'Supervisor',
+    'Data Tracker',
+    'MTO',
+    'Technician',
+    'Executive',
+    'PM',
+    'Senior Executive',
+    'Assistant Manager',
+    'Manager',
+    'Senior Manager',
+    'AGM',
+    'DGM',
+    'GM',
+    'MD',
+    'COO',
+    'President',
+    'Chairman',
+    'Admin',
+  ],
+  floor: ['A-2', 'B-2', 'A-3', 'B-3', 'A-4', 'B-4', 'A-5', 'B-5', 'A-6', 'B-6'],
+};
+
+/** Roles that can manage users (list / edit / delete). */
+const ADMIN_ROLES = ['Admin'];
+
+const WORK_LABELS = {
+  branch: 'Branch',
   floor: 'Floor',
   department: 'Department',
-  designation: 'Designation',
+  role: 'Role',
 };
 
 /** An error that should be sent to the client as-is (400, 401, 404, 409...). */
@@ -58,8 +95,12 @@ function normalizeWork(value) {
   }
 }
 
-/** True when the user's designation is "Admin" (case-insensitive). */
-const isAdmin = (row) => (normalizeWork(row.work).designation || '').toLowerCase() === 'admin';
+/** True when a role name is an admin role (case-insensitive). */
+const isAdminRole = (role) =>
+  ADMIN_ROLES.some((admin) => admin.toLowerCase() === String(role || '').toLowerCase());
+
+/** True when the user's role is an admin role. */
+const isAdmin = (row) => isAdminRole(normalizeWork(row.work).role);
 
 /** Never send the password to the browser. */
 function toPublicUser(row) {
@@ -68,6 +109,9 @@ function toPublicUser(row) {
   return {
     id: String(source._id),
     username: source.username,
+    email: source.email ?? '',
+    employeeId: source.employeeId ?? '',
+    phone: source.phone ?? '',
     work: normalizeWork(source.work),
     profilePicture: source.profilePicture ?? null,
     createdAt: source.createdAt ?? null,
@@ -101,15 +145,15 @@ async function saveProfilePicture(file) {
   return `/uploads/${fileName}`;
 }
 
-/** Validate the four dropdown values and return them as one object. */
+/** Validate the four dropdown values (branch, floor, department, role). */
 function readWork(body) {
   const work = {};
 
-  for (const [field, label] of Object.entries(WORK_FIELDS)) {
+  for (const [field, label] of Object.entries(WORK_LABELS)) {
     const value = asText(body[field]);
 
     if (!value) throw new HttpError(400, `${label} is required.`);
-    if (value.length > 80) throw new HttpError(400, `${label} is too long.`);
+    if (!OPTIONS[field].includes(value)) throw new HttpError(400, `${label} is not a valid choice.`);
 
     work[field] = value;
   }
@@ -117,47 +161,83 @@ function readWork(body) {
   return work;
 }
 
-/** True when MongoDB rejected a write because of the unique username index. */
-const isDuplicateUsername = (error) => error && error.code === 11000;
+/** Validate user name, email, employee ID and phone number. */
+function readIdentity(body) {
+  const username = asText(body.username);
+  const email = asText(body.email).toLowerCase();
+  const employeeId = asText(body.employeeId).toUpperCase();
+  const phone = asText(body.phone);
+
+  if (!USERNAME_PATTERN.test(username)) {
+    throw new HttpError(
+      400,
+      'User name must be 3-30 characters and use only letters, numbers, dots, dashes or underscores.'
+    );
+  }
+  if (!email || email.length > 120 || !EMAIL_PATTERN.test(email)) {
+    throw new HttpError(400, 'Enter a valid email address.');
+  }
+  if (!EMPLOYEE_ID_PATTERN.test(employeeId)) {
+    throw new HttpError(400, 'Employee ID must be 2-30 characters (letters, numbers, dots, dashes, slashes).');
+  }
+  if (!PHONE_PATTERN.test(phone)) {
+    throw new HttpError(400, 'Enter a valid phone number (7-15 digits, optional + at the start).');
+  }
+
+  return { username, email, employeeId, phone };
+}
+
+/** Returns a message when user name / email / employee ID belongs to someone else, else null. */
+async function findConflict({ username, email, employeeId }, excludeId = null) {
+  const query = { $or: [{ username }, { email }, { employeeId }] };
+  if (excludeId) query._id = { $ne: excludeId };
+
+  const row = await User.findOne(query).select('username email employeeId').lean();
+  if (!row) return null;
+
+  if (row.username === username) return 'That user name is already taken.';
+  if (row.email === email) return 'That email is already registered.';
+  return 'That employee ID is already registered.';
+}
+
+/** Turns a MongoDB duplicate-key error (code 11000) into an HttpError. */
+function duplicateError(error) {
+  const field = Object.keys(error.keyPattern || error.keyValue || {})[0];
+  const messages = {
+    username: 'That user name is already taken.',
+    email: 'That email is already registered.',
+    employeeId: 'That employee ID is already registered.',
+  };
+  return new HttpError(409, messages[field] || 'Those details are already in use.');
+}
+
+const isDuplicateKey = (error) => error && error.code === 11000;
 
 /** POST /api/auth/register */
 async function registerUser(req, res, next) {
   try {
     const body = req.body || {};
-    const username = asText(body.username);
     const password = typeof body.password === 'string' ? body.password : '';
 
-    if (!USERNAME_PATTERN.test(username)) {
-      throw new HttpError(
-        400,
-        'User name must be 3-30 characters and use only letters, numbers, dots, dashes or underscores.'
-      );
-    }
+    const identity = readIdentity(body);
     if (password.length < 6) {
       throw new HttpError(400, 'Password must be at least 6 characters long.');
     }
 
     const work = readWork(body);
 
-    // The designation picked in the form is stored as-is; "Admin" is allowed here.
-    // The API still decides admin rights from the database document, so the browser
-    // cannot grant itself admin by editing localStorage.
-    if (work.designation.toLowerCase() === 'admin') work.designation = 'Admin';
-
-    const existing = await User.findOne({ username }).select('_id').lean();
-    if (existing) {
-      throw new HttpError(409, 'That user name is already taken.');
-    }
+    // Admin rights come from the database document (see authMiddleware), so the
+    // browser cannot grant itself admin by editing localStorage.
+    const conflict = await findConflict(identity);
+    if (conflict) throw new HttpError(409, conflict);
 
     const profilePicture = await saveProfilePicture(req.file);
 
     let created;
     try {
-      created = await User.create({ username, password, profilePicture, work });
+      created = await User.create({ ...identity, password, profilePicture, work });
     } catch (error) {
-      if (isDuplicateUsername(error)) {
-        throw new HttpError(409, 'That user name is already taken.');
-      }
+      if (isDuplicateKey(error)) throw duplicateError(error);
       throw error;
     }
 
@@ -168,18 +248,24 @@ async function registerUser(req, res, next) {
   }
 }
 
-/** POST /api/auth/login */
+/** POST /api/auth/login  — `username` may be the user name, email or employee ID. */
 async function loginUser(req, res, next) {
   try {
     const body = req.body || {};
-    const username = asText(body.username);
+    const identifier = asText(body.username || body.identifier);
     const password = typeof body.password === 'string' ? body.password : '';
 
-    if (!username || !password) {
+    if (!identifier || !password) {
       throw new HttpError(400, 'User name and password are required.');
     }
 
-    const user = await User.findOne({ username }).lean();
+    const user = await User.findOne({
+      $or: [
+        { username: identifier },
+        { email: identifier.toLowerCase() },
+        { employeeId: identifier.toUpperCase() },
+      ],
+    }).lean();
 
     if (!user || user.password !== password) {
       throw new HttpError(401, 'Incorrect user name or password.');
@@ -196,8 +282,15 @@ module.exports = {
   HttpError,
   asText,
   isAdmin,
+  isAdminRole,
   readWork,
+  readIdentity,
+  findConflict,
+  duplicateError,
+  isDuplicateKey,
   toPublicUser,
+  OPTIONS,
+  ADMIN_ROLES,
   USERNAME_PATTERN,
   uploadProfilePicture,
   registerUser,

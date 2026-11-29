@@ -11,7 +11,7 @@ const initials = (username = '') => username.slice(0, 2).toUpperCase();
 
 const LINKS = [{ href: '/', label: 'Dashboard', icon: Home }];
 
-// Pinned to the bottom of the sidebar and hidden for everyone whose designation is not Admin.
+// Pinned to the bottom of the sidebar and hidden for everyone whose role is not Admin.
 const ADMIN_LINKS = [{ href: '/users', label: 'Manage users', icon: Users }];
 
 export default function SideNavBar({ user, isAdmin, onSignOut, signingOut }) {
@@ -101,7 +101,7 @@ export default function SideNavBar({ user, isAdmin, onSignOut, signingOut }) {
             </div>
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-zinc-900">{user?.username}</p>
-              <p className="truncate text-xs text-zinc-500">{user?.work?.designation || '—'}</p>
+              <p className="truncate text-xs text-zinc-500">{user?.work?.role || '—'}</p>
             </div>
           </div>
 

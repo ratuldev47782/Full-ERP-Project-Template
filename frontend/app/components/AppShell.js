@@ -11,7 +11,13 @@ const plex = IBM_Plex_Sans({ subsets: ['latin'], weight: ['400', '500', '600'], 
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 
-export const isAdminUser = (user) => (user?.work?.designation || '').toLowerCase() === 'admin';
+// Must match ADMIN_ROLES in backend/controllers/userControllers/userController.js
+export const ADMIN_ROLES = ['Admin'];
+
+export const isAdminRole = (role = '') =>
+  ADMIN_ROLES.some((admin) => admin.toLowerCase() === String(role).toLowerCase());
+
+export const isAdminUser = (user) => isAdminRole(user?.work?.role);
 
 /**
  * Wrapper for every protected page: page background, font, side navbar,

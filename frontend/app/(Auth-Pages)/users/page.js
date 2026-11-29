@@ -3,40 +3,46 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, Pencil, Search, Trash2, X } from 'lucide-react';
 
-import AppShell, { API_URL } from '../../components/AppShell';
+import AppShell, { API_URL, isAdminRole } from '../../components/AppShell';
 
-// Same dropdown values as the register page (both list "Admin").
-const FACTORIES = ['Main Factory', 'Unit 2', 'Unit 3', 'Corporate Office'];
-const FLOORS = ['Ground Floor', '1st Floor', '2nd Floor', '3rd Floor', '4th Floor'];
-const DEPARTMENTS = [
-  'Production',
-  'Quality Assurance',
-  'Maintenance',
-  'Store & Inventory',
-  'Human Resources',
-  'Accounts & Finance',
-  'Information Technology',
-  'Sales & Marketing',
-];
-const DESIGNATIONS = [
+// Same dropdown values as the register page and the backend.
+const BRANCHES = ['K-1', 'K-2', 'K-3'];
+const DEPARTMENTS = ['Sales', 'MC', 'CAD', 'Store', 'MIS', 'Production', 'Cutting', 'Quality', 'Finishing'];
+const ROLES = [
   'Operator',
-  'Senior Operator',
-  'Technician',
+  'Helper',
   'Supervisor',
+  'Data Tracker',
+  'MTO',
+  'Technician',
   'Executive',
+  'PM',
   'Senior Executive',
   'Assistant Manager',
   'Manager',
-  'General Manager',
+  'Senior Manager',
+  'AGM',
+  'DGM',
+  'GM',
+  'MD',
+  'COO',
+  'President',
+  'Chairman',
   'Admin',
 ];
+const FLOORS = ['A-2', 'B-2', 'A-3', 'B-3', 'A-4', 'B-4', 'A-5', 'B-5', 'A-6', 'B-6'];
 
 const SELECTS = [
-  { id: 'factory', label: 'Factory', options: FACTORIES },
+  { id: 'branch', label: 'Branch', options: BRANCHES },
   { id: 'floor', label: 'Floor', options: FLOORS },
   { id: 'department', label: 'Department', options: DEPARTMENTS },
-  { id: 'designation', label: 'Designation', options: DESIGNATIONS },
+  { id: 'role', label: 'Role', options: ROLES },
 ];
+
+const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{3,30}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMPLOYEE_ID_PATTERN = /^[a-zA-Z0-9._/-]{2,30}$/;
+const PHONE_PATTERN = /^\+?[0-9][0-9\s-]{6,18}$/;
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700/40';
 const inputCls =
@@ -44,6 +50,7 @@ const inputCls =
 const btnSecondary = `rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-60 ${focus}`;
 const btnDanger = `inline-flex items-center justify-center gap-2 rounded-md border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60 ${focus}`;
 const btnPrimary = `inline-flex items-center justify-center gap-2 rounded-md bg-teal-800 px-4 py-2 text-sm font-medium text-white hover:bg-teal-900 disabled:opacity-60 ${focus}`;
+const labelCls = 'mb-1.5 block text-xs font-medium text-zinc-500';
 const th = 'px-3 py-2.5 font-medium whitespace-nowrap';
 const td = 'px-3 py-2 align-top';
 const thead = 'sticky top-0 z-10 border-b border-zinc-300 bg-zinc-50 text-zinc-500';
@@ -53,11 +60,14 @@ const initials = (username = '') => username.slice(0, 2).toUpperCase();
 function EditDialog({ target, currentUserId, onClose, onSaved }) {
   const [form, setForm] = useState({
     username: target.username,
+    email: target.email || '',
+    employeeId: target.employeeId || '',
+    phone: target.phone || '',
     password: '',
-    factory: target.work?.factory || '',
+    branch: target.work?.branch || '',
     floor: target.work?.floor || '',
     department: target.work?.department || '',
-    designation: target.work?.designation || '',
+    role: target.work?.role || '',
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -71,8 +81,20 @@ function EditDialog({ target, currentUserId, onClose, onSaved }) {
     event.preventDefault();
     if (saving) return;
 
-    if (!/^[a-zA-Z0-9._-]{3,30}$/.test(form.username.trim())) {
+    if (!USERNAME_PATTERN.test(form.username.trim())) {
       setError('Use 3-30 letters, numbers, dots, dashes or underscores for the user name.');
+      return;
+    }
+    if (!EMAIL_PATTERN.test(form.email.trim())) {
+      setError('Enter a valid email address.');
+      return;
+    }
+    if (!EMPLOYEE_ID_PATTERN.test(form.employeeId.trim())) {
+      setError('Employee ID must be 2-30 letters, numbers, dots, dashes or slashes.');
+      return;
+    }
+    if (!PHONE_PATTERN.test(form.phone.trim())) {
+      setError('Enter a valid phone number, e.g. +8801XXXXXXXXX.');
       return;
     }
     if (form.password && form.password.length < 6) {
@@ -80,7 +102,7 @@ function EditDialog({ target, currentUserId, onClose, onSaved }) {
       return;
     }
     if (SELECTS.some((select) => !form[select.id])) {
-      setError('Factory, floor, department and designation are required.');
+      setError('Branch, floor, department and role are required.');
       return;
     }
 
@@ -91,7 +113,13 @@ function EditDialog({ target, currentUserId, onClose, onSaved }) {
       const response = await fetch(`${API_URL}/api/users/${target.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'x-user-id': String(currentUserId) },
-        body: JSON.stringify({ ...form, username: form.username.trim() }),
+        body: JSON.stringify({
+          ...form,
+          username: form.username.trim(),
+          email: form.email.trim(),
+          employeeId: form.employeeId.trim(),
+          phone: form.phone.trim(),
+        }),
       });
       const data = await response.json().catch(() => ({}));
 
@@ -106,7 +134,7 @@ function EditDialog({ target, currentUserId, onClose, onSaved }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-zinc-900/40 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-user-title"
@@ -118,7 +146,7 @@ function EditDialog({ target, currentUserId, onClose, onSaved }) {
               Edit user
             </h3>
             <p className="mt-0.5 text-xs text-zinc-500">
-              {target.id === currentUserId ? 'This is your own account.' : `Account #${target.id}`}
+              {target.id === currentUserId ? 'This is your own account.' : `Employee ID ${target.employeeId || '—'}`}
             </p>
           </div>
           <button
@@ -144,7 +172,7 @@ function EditDialog({ target, currentUserId, onClose, onSaved }) {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="edit-username" className="mb-1.5 block text-xs font-medium text-zinc-500">
+              <label htmlFor="edit-username" className={labelCls}>
                 User name
               </label>
               <input
@@ -159,7 +187,52 @@ function EditDialog({ target, currentUserId, onClose, onSaved }) {
             </div>
 
             <div>
-              <label htmlFor="edit-password" className="mb-1.5 block text-xs font-medium text-zinc-500">
+              <label htmlFor="edit-email" className={labelCls}>
+                Email address
+              </label>
+              <input
+                id="edit-email"
+                type="email"
+                value={form.email}
+                onChange={update('email')}
+                disabled={saving}
+                autoCapitalize="none"
+                spellCheck={false}
+                className={inputCls}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="edit-employeeId" className={labelCls}>
+                Employee ID
+              </label>
+              <input
+                id="edit-employeeId"
+                value={form.employeeId}
+                onChange={update('employeeId')}
+                disabled={saving}
+                autoCapitalize="characters"
+                spellCheck={false}
+                className={inputCls}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="edit-phone" className={labelCls}>
+                Phone number
+              </label>
+              <input
+                id="edit-phone"
+                type="tel"
+                value={form.phone}
+                onChange={update('phone')}
+                disabled={saving}
+                className={inputCls}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label htmlFor="edit-password" className={labelCls}>
                 New password
               </label>
               <input
@@ -176,7 +249,7 @@ function EditDialog({ target, currentUserId, onClose, onSaved }) {
 
             {SELECTS.map((select) => (
               <div key={select.id}>
-                <label htmlFor={`edit-${select.id}`} className="mb-1.5 block text-xs font-medium text-zinc-500">
+                <label htmlFor={`edit-${select.id}`} className={labelCls}>
                   {select.label}
                 </label>
                 <select
@@ -314,7 +387,7 @@ function ManageUsers({ user: me, isAdmin }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [me.id]);
 
   useEffect(() => {
     if (isAdmin) load();
@@ -325,7 +398,16 @@ function ManageUsers({ user: me, isAdmin }) {
     if (!needle) return rows;
 
     return rows.filter((row) =>
-      [row.username, row.work?.factory, row.work?.department, row.work?.designation]
+      [
+        row.username,
+        row.email,
+        row.employeeId,
+        row.phone,
+        row.work?.branch,
+        row.work?.floor,
+        row.work?.department,
+        row.work?.role,
+      ]
         .filter(Boolean)
         .some((value) => value.toLowerCase().includes(needle))
     );
@@ -351,7 +433,7 @@ function ManageUsers({ user: me, isAdmin }) {
           role="alert"
           className="rounded-md border border-l-4 border-zinc-300 border-l-red-700 bg-white px-4 py-2.5 text-sm text-red-700"
         >
-          Only users with the Admin designation can edit other users.
+          Only users with the Admin role can edit other users.
         </div>
       </div>
     );
@@ -383,7 +465,7 @@ function ManageUsers({ user: me, isAdmin }) {
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-300 bg-white px-4 py-2.5">
-        <div className="relative w-full sm:w-72">
+        <div className="relative w-full sm:w-80">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
             aria-hidden="true"
@@ -395,7 +477,7 @@ function ManageUsers({ user: me, isAdmin }) {
             id="user-search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search name, factory, department…"
+            placeholder="Search name, email, ID, branch, role…"
             className={`${inputCls} pl-9`}
           />
         </div>
@@ -406,14 +488,16 @@ function ManageUsers({ user: me, isAdmin }) {
 
       <div className="overflow-hidden rounded-md border border-zinc-300 bg-white">
         <div className="overflow-auto">
-          <table className="w-full min-w-[720px] text-left text-[13px]">
+          <table className="w-full min-w-[980px] text-left text-[13px]">
             <thead className={thead}>
               <tr>
                 <th className={th}>User</th>
-                <th className={th}>Factory</th>
+                <th className={th}>Employee ID</th>
+                <th className={th}>Phone</th>
+                <th className={th}>Branch</th>
                 <th className={th}>Floor</th>
                 <th className={th}>Department</th>
-                <th className={th}>Designation</th>
+                <th className={th}>Role</th>
                 <th className={`${th} text-right`}>
                   <span className="sr-only">Actions</span>
                 </th>
@@ -436,22 +520,23 @@ function ManageUsers({ user: me, isAdmin }) {
                           initials(row.username)
                         )}
                       </div>
-                      <span className="font-medium text-zinc-900">{row.username}</span>
-                      {row.id === me.id ? <span className="text-xs text-zinc-500">(you)</span> : null}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium text-zinc-900">{row.username}</span>
+                          {row.id === me.id ? <span className="text-xs text-zinc-500">(you)</span> : null}
+                        </div>
+                        <div className="truncate text-xs text-zinc-500">{row.email || '—'}</div>
+                      </div>
                     </div>
                   </td>
-                  <td className={td}>{row.work?.factory || '—'}</td>
+                  <td className={td}>{row.employeeId || '—'}</td>
+                  <td className={td}>{row.phone || '—'}</td>
+                  <td className={td}>{row.work?.branch || '—'}</td>
                   <td className={td}>{row.work?.floor || '—'}</td>
                   <td className={td}>{row.work?.department || '—'}</td>
                   <td className={td}>
-                    <span
-                      className={
-                        (row.work?.designation || '').toLowerCase() === 'admin'
-                          ? 'font-semibold text-teal-800'
-                          : undefined
-                      }
-                    >
-                      {row.work?.designation || '—'}
+                    <span className={isAdminRole(row.work?.role) ? 'font-semibold text-teal-800' : undefined}>
+                      {row.work?.role || '—'}
                     </span>
                   </td>
                   <td className={`${td} text-right`}>
