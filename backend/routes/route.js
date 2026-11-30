@@ -28,5 +28,6 @@ router.delete('/users/:id', adminMiddleware, adminController.deleteUser);
 router.get('/styles/check', authMiddleware, styleController.checkStyle);
 router.get('/styles', authMiddleware, styleController.listStyles);
 router.post('/styles', authMiddleware, styleController.uploadStyleImage, styleController.createStyle);
+router.patch('/styles/:id', authMiddleware, styleController.uploadStyleImage, styleController.updateStyle);
 
 module.exports = router;

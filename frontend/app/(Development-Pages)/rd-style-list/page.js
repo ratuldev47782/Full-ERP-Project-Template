@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Loader2, Lock, Plus, Search, Trash2, X, Minus } from 'lucide-react';
-import AppShell, { API_URL } from '../../components/AppShell';
+import { ImagePlus, Loader2, Lock, Minus, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import AppShell, { API_URL, isAdminUser } from '../../components/AppShell';
 
 /* ---------- theme constants (Flat Teal & Zinc) ---------- */
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700/40';
@@ -19,12 +19,12 @@ const hintCls = 'mt-0.5 text-[11px] text-zinc-500';
 
 /* ---------- config ---------- */
 const API = `${API_URL}/api`;
-const SEASON_TYPES = ['Spring/Summer', 'Fall/Winter', 'Spring', 'Summer', 'Fall', 'Winter'];
+const SEASON_TYPES = ['FW','SS','AW'];
 const PRODUCT_TYPES = ['Jacket', 'Pants', 'Shorts', 'Vest', 'Shirt', 'Base layer', 'Accessory'];
-const SAMPLE_TYPES = ['Proto', 'Fit', 'Salesman', 'Pre-production', 'Photo', 'Size set'];
+const SAMPLE_TYPES = ['MS','SS','MS+SS','Proto','Selection','Range Review','Color Sample','Size Set','Master Sample'];
 // TODO: replace with data from your API when customers / developers become real records.
-const CUSTOMERS = ['Wedze', 'Decathlon', 'Quechua', 'Kalenji'];
-const HKD_DEVELOPERS = ['Developer 1', 'Developer 2', 'Developer 3'];
+const CUSTOMERS = ['DECATHLON WOVEN', 'DECATHLON KNIT'];
+const HKD_DEVELOPERS = ['Developer - 1', 'Developer - 2', 'Developer -3'];
 const MAX_IMAGE = 5 * 1024 * 1024;
 
 const thisYear = new Date().getFullYear();
@@ -76,6 +76,8 @@ function RdStyleList({ user }) {
   const [styles, setStyles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState(null); // the style being edited, or null for a new one
+  const [existingImage, setExistingImage] = useState(null); // saved image path while editing
   const [form, setForm] = useState(emptyForm);
   const [image, setImage] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -129,7 +131,7 @@ function RdStyleList({ user }) {
     setStyleState({ status: 'checking', count: 0 });
     const t = setTimeout(async () => {
       try {
-        const res = await fetch(`${API}/styles/check?styleNo=${encodeURIComponent(no)}`, { headers: authHeaders(user) });
+        const res = await fetch(`${API}/styles/check?styleNo=${encodeURIComponent(no)}&excludeId=${editing?.id || ''}`, { headers: authHeaders(user) });
         const data = await res.json();
         setStyleState({ status: data.count > 0 ? 'exists' : 'new', count: data.count || 0 });
       } catch {
@@ -137,7 +139,7 @@ function RdStyleList({ user }) {
       }
     }, 400);
     return () => clearTimeout(t);
-  }, [form.styleNo, user]);
+  }, [form.styleNo, user, editing?.id]);
 
   /* ---------- image ---------- */
   const pickImage = (e) => {
@@ -159,6 +161,7 @@ function RdStyleList({ user }) {
     if (preview) URL.revokeObjectURL(preview);
     setImage(null);
     setPreview(null);
+    setExistingImage(null);
     if (fileRef.current) fileRef.current.value = '';
   };
 
@@ -176,6 +179,41 @@ function RdStyleList({ user }) {
     clearImage();
     setStyleState({ status: 'idle', count: 0 });
   };
+
+  const openNew = () => {
+    reset();
+    setEditing(null);
+    setMessage(null);
+    setShowForm(true);
+  };
+
+  const openEdit = (s) => {
+    reset();
+    setEditing(s);
+    setExistingImage(s.image || null);
+    setForm({
+      customer: s.customer || '',
+      brandName: s.brandName || '',
+      seasonType: s.seasonType || '',
+      year: s.year || '',
+      buyerDeveloper: s.buyerDeveloper || '',
+      hkdDeveloper: s.hkdDeveloper || '',
+      styleNo: s.styleNo || '',
+      description: s.description || '',
+      modelCode: s.modelCode || '',
+      colorName: s.colorName || '',
+      productType: s.productType || '',
+      sampleType: s.sampleType || '',
+      orderDate: (s.orderDate || '').slice(0, 10),
+      submissionDate: (s.submissionDate || '').slice(0, 10),
+      orderQty: s.orderQty || 0,
+      sizes: s.sizes?.length ? s.sizes.map((z) => ({ size: z.size, qty: String(z.qty) })) : [{ size: '', qty: '' }],
+    });
+    setMessage(null);
+    setShowForm(true);
+  };
+
+  const canEdit = (s) => isAdminUser(user) || String(s.registeredBy?.userId) === String(user?.id);
 
   const validate = () => {
     const required = [
@@ -213,16 +251,22 @@ function RdStyleList({ user }) {
         ...form,
         season,
         sizes: form.sizes.filter((s) => s.size.trim() && Number(s.qty) > 0).map((s) => ({ size: s.size.trim(), qty: Number(s.qty) })),
+        removeImage: Boolean(editing?.image && !existingImage && !image),
       };
       body.append('data', JSON.stringify(payload));
       if (image) body.append('image', image);
 
-      const res = await fetch(`${API}/styles`, { method: 'POST', headers: authHeaders(user), body });
+      const res = await fetch(editing ? `${API}/styles/${editing.id}` : `${API}/styles`, {
+        method: editing ? 'PATCH' : 'POST',
+        headers: authHeaders(user),
+        body,
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not save the style.');
 
-      setMessage({ type: 'ok', text: `Style ${data.style.styleNo} (${data.style.colorName}) saved.` });
+      setMessage({ type: 'ok', text: `Style ${data.style.styleNo} (${data.style.colorName}) ${editing ? 'updated' : 'saved'}.` });
       reset();
+      setEditing(null);
       setShowForm(false);
       load(user);
     } catch (err) {
@@ -254,7 +298,7 @@ function RdStyleList({ user }) {
               {loading ? 'Loading…' : `${styles.length} development style${styles.length === 1 ? '' : 's'}`}
             </p>
           </div>
-          <button type="button" onClick={() => { setMessage(null); setShowForm(true); }} className={btnPrimary}>
+          <button type="button" onClick={openNew} className={btnPrimary}>
             <span className="inline-flex items-center gap-2">
               <Plus className="h-4 w-4" aria-hidden="true" />
               New style
@@ -287,7 +331,9 @@ function RdStyleList({ user }) {
           <form onSubmit={submit} className="flex max-h-[92vh] w-full max-w-4xl flex-col rounded-md border border-zinc-300 bg-white" noValidate>
             <div className="flex shrink-0 items-start justify-between gap-3 border-b border-zinc-200 px-4 py-2.5">
               <div>
-                <h3 id="new-style-title" className="text-sm font-semibold text-zinc-900">New development style</h3>
+                <h3 id="new-style-title" className="text-sm font-semibold text-zinc-900">
+                  {editing ? `Edit style ${editing.styleNo} (${editing.colorName})` : 'New development style'}
+                </h3>
                 <p className="mt-0.5 text-xs text-zinc-500">Fields marked * are required.</p>
               </div>
               <button
@@ -322,14 +368,14 @@ function RdStyleList({ user }) {
                     aria-label="Choose style image"
                     className={`flex h-20 w-20 items-center justify-center overflow-hidden rounded-md border border-dashed border-zinc-300 bg-zinc-50 text-zinc-400 hover:border-teal-700 hover:text-teal-800 ${focus}`}
                   >
-                    {preview ? (
+                    {preview || existingImage ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={preview} alt="Style preview" className="h-full w-full object-cover" />
+                      <img src={preview || `${API_URL}${existingImage}`} alt="Style preview" className="h-full w-full object-cover" />
                     ) : (
                       <ImagePlus className="h-6 w-6" aria-hidden="true" />
                     )}
                   </button>
-                  {preview ? (
+                  {preview || existingImage ? (
                     <button
                       type="button"
                       onClick={clearImage}
@@ -545,13 +591,13 @@ function RdStyleList({ user }) {
             </div>
 
             <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-zinc-200 px-4 py-3">
-              <button type="button" onClick={reset} disabled={saving} className={btnSecondary}>
-                Clear form
+              <button type="button" onClick={() => (editing ? openEdit(editing) : reset())} disabled={saving} className={btnSecondary}>
+                {editing ? 'Revert changes' : 'Clear form'}
               </button>
               <button type="submit" disabled={saving} className={btnPrimary}>
                 <span className="inline-flex items-center gap-2">
                   {saving ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-                  {saving ? 'Saving…' : 'Save style'}
+                  {saving ? 'Saving…' : editing ? 'Save changes' : 'Save style'}
                 </span>
               </button>
             </div>
@@ -570,7 +616,7 @@ function RdStyleList({ user }) {
           </div>
 
           <div className="overflow-auto">
-            <table className="w-full min-w-[1700px] text-left text-[13px]">
+            <table className="w-full min-w-[1800px] text-left text-[13px]">
               <thead className={thead}>
                 <tr>
                   <th className={th}>Image</th>
@@ -591,18 +637,19 @@ function RdStyleList({ user }) {
                   <th className={th}>Submission</th>
                   <th className={th}>Registered by</th>
                   <th className={th}>Created</th>
+                  <th className={th}>Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
                 {loading ? (
                   <tr>
-                    <td colSpan={18} className="px-4 py-12 text-center text-sm text-zinc-500">
+                    <td colSpan={19} className="px-4 py-12 text-center text-sm text-zinc-500">
                       Loading styles…
                     </td>
                   </tr>
                 ) : filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={18} className="px-4 py-12 text-center text-sm text-zinc-500">
+                    <td colSpan={19} className="px-4 py-12 text-center text-sm text-zinc-500">
                       {styles.length === 0 ? 'No development styles yet. Select New style to add the first one.' : 'No styles match your search.'}
                     </td>
                   </tr>
@@ -644,6 +691,22 @@ function RdStyleList({ user }) {
                       <td className={`${td} whitespace-nowrap`}>{fmtDate(s.submissionDate)}</td>
                       <td className={td}>{s.registeredBy?.username || '—'}</td>
                       <td className={`${td} whitespace-nowrap`}>{fmtDate(s.createdAt)}</td>
+                      <td className={td}>
+                        {canEdit(s) ? (
+                          <button
+                            type="button"
+                            onClick={() => openEdit(s)}
+                            aria-label={`Edit style ${s.styleNo} ${s.colorName}`}
+                            className={`${btnSecondary} px-2.5 py-1.5`}
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="text-zinc-400">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))
                 )}
