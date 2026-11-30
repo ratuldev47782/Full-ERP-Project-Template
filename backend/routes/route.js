@@ -10,6 +10,7 @@ const express = require('express');
 const userController = require('../controllers/userControllers/userController');
 const adminController = require('../controllers/userControllers/adminController');
 const styleController = require('../controllers/DevelopmentControllers/styleController');
+const bomController = require('../controllers/DevelopmentControllers/bomController');
 const { authMiddleware, adminMiddleware } = require('../middleware/authMiddleware');
 
 const router = express.Router();
@@ -29,5 +30,9 @@ router.get('/styles/check', authMiddleware, styleController.checkStyle);
 router.get('/styles', authMiddleware, styleController.listStyles);
 router.post('/styles', authMiddleware, styleController.uploadStyleImage, styleController.createStyle);
 router.patch('/styles/:id', authMiddleware, styleController.uploadStyleImage, styleController.updateStyle);
+
+// ---- Development: BOM Registration (keyed by style no + model code; needs express.json()) ----
+router.get('/bom', authMiddleware, bomController.getBom);
+router.put('/bom', authMiddleware, bomController.saveBom);
 
 module.exports = router;

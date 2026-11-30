@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { FlaskConical, Home, Loader2, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Users, X } from 'lucide-react';
+import { ClipboardList, FlaskConical, Home, Loader2, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Users, X } from 'lucide-react';
 
 /* The font is applied once in app/layout.js, so it is not repeated here. */
 
@@ -21,7 +21,10 @@ export const isAdminUser = (user) => isAdminRole(user?.work?.role);
 const LINKS = [{ href: '/', label: 'Dashboard', icon: Home }];
 
 // Add future development pages here.
-const DEVELOPMENT_LINKS = [{ href: '/rd-style-list', label: 'R&D Style List', icon: FlaskConical }];
+const DEVELOPMENT_LINKS = [
+  { href: '/rd-style-list', label: 'R&D Style List', icon: FlaskConical },
+  { href: '/bom-registration', label: 'Development BOM', icon: ClipboardList },
+];
 
 // Pinned to the bottom of the sidebar and hidden for everyone whose role is not Admin.
 const ADMIN_LINKS = [{ href: '/users', label: 'Manage users', icon: Users }];

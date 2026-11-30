@@ -56,7 +56,7 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  *
  * Every Mongoose model of the project is defined in this single file.
  *
- * Current schema: TWO collections.
+ * Current schema: THREE collections.
  *
  * 1) users
  * --------
@@ -69,38 +69,45 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * profilePicture  public path of the uploaded image, e.g. /uploads/<uuid>.png
  * work            embedded object holding the organisation details:
  *                 { branch, floor, department, role }
- *                 Embedded instead of separate collections/references, so more
- *                 work-related fields can be added without new collections.
  * createdAt       registration timestamp (Mongoose timestamps)
- *
- * Why one collection: registration describes a single user. Branch, floor,
- * department and role are attributes of that user (not separate entities with
- * their own lifecycle), so embedding is the simplest correct structure.
  *
  * 2) r&d-Styles  (R&D Style List)
  * -------------------------------
  * _id             ObjectId (sent to the browser as `id`)
  * customer, brandName, buyerDeveloper, hkdDeveloper
- * season          combined label, e.g. "Fall/Winter 2027"
- * seasonType      e.g. "Fall/Winter"
+ * season          combined label, e.g. "FW 2027"
+ * seasonType      e.g. "FW"
  * year            e.g. "2027"
- * registeredBy    embedded { userId, username }, set by the server from the
- *                 signed-in user (never trusted from the browser)
+ * registeredBy    embedded { userId, username }, set by the server
  * styleNo         development style no, stored upper-case
  * description     style / product description
  * modelCode, colorName, productType, sampleType
  * orderDate, submissionDate
  * orderQty        sample order quantity
  * sizes           embedded array of { size, qty } (size breakdown)
- * image           public path of the uploaded image, e.g. /uploads/<uuid>.jpg
+ * image           public path of the uploaded image
  * createdAt       creation timestamp
  *
  * Mongo collection name: 'r&d-Styles' (model name: Style).
- * Why a second collection: a development style is its own business record
- * with its own lifecycle (many styles per user, listed and searched on their
- * own). The size breakdown and the registering user are embedded, so no
- * further collections or $lookup operations are needed. One style no may have
- * several colors, so uniqueness is on styleNo + colorName.
+ * One style no may have several colors, so uniqueness is on styleNo + colorName.
+ *
+ * 3) DevelopmentBOM  (Development BOM Registration)
+ * -------------------------------------------------
+ * _id             ObjectId (sent to the browser as `id`)
+ * styleNo         development style no, stored upper-case
+ * modelCode       model / color code, stored upper-case
+ * registeredBy    embedded { userId, username } of the person who created the BOM
+ * rows            embedded array of BOM rows (category, gmtsModel, materialName,
+ *                 materialModelCode, materialDescription, articleCode,
+ *                 materialColorName, cuttableWidth, wastage, size, unit,
+ *                 supplier, countryOrigin). SL is the array position.
+ * createdAt, updatedAt
+ *
+ * Mongo collection name: 'DevelopmentBOM' (model name: DevelopmentBom).
+ * Why a separate collection: one BOM is shared by every style record with the
+ * same style no + model code, so it cannot live inside one style document.
+ * The key is styleNo + modelCode and NOT the color name, because people write
+ * the color differently (noir / black). Rows are embedded: no $lookup needed.
  */
 
 const { Schema, model, models } = require('mongoose');
@@ -195,11 +202,55 @@ const styleSchema = new Schema(
 // One style no can have many colors, but each color only once.
 styleSchema.index({ styleNo: 1, colorName: 1 }, { unique: true });
 
+/* ------------------------------------------------------------------ */
+/* DevelopmentBOM                                                     */
+/* ------------------------------------------------------------------ */
+
+const bomRowSchema = new Schema(
+  {
+    category: { type: String, required: true, enum: ['Fabric', 'Accessories', 'Print & Embroidery', 'Packing', 'Others'] },
+    gmtsModel: { type: String, trim: true, default: '', maxlength: 80 },
+    materialName: { type: String, required: true, trim: true, maxlength: 120 },
+    materialModelCode: { type: String, trim: true, default: '', maxlength: 80 },
+    materialDescription: { type: String, trim: true, default: '', maxlength: 300 },
+    articleCode: { type: String, trim: true, default: '', maxlength: 80 },
+    materialColorName: { type: String, trim: true, default: '', maxlength: 80 },
+    cuttableWidth: { type: String, trim: true, default: '', maxlength: 40 },
+    wastage: { type: Number, min: 0, max: 100, default: 0 },
+    size: { type: String, trim: true, default: '', maxlength: 60 },
+    unit: { type: String, required: true, trim: true, maxlength: 20 },
+    supplier: { type: String, trim: true, default: '', maxlength: 120 },
+    countryOrigin: { type: String, trim: true, default: '', maxlength: 60 },
+  },
+  { _id: false }
+);
+
+const developmentBomSchema = new Schema(
+  {
+    styleNo: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    modelCode: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    registeredBy: { type: registeredBySchema, required: true },
+    rows: { type: [bomRowSchema], default: [] },
+  },
+  {
+    timestamps: { createdAt: 'createdAt', updatedAt: 'updatedAt' },
+    collection: 'DevelopmentBOM',
+    versionKey: false,
+    minimize: false,
+  }
+);
+
+// One BOM per style no + model code. Color name is NOT part of the key.
+developmentBomSchema.index({ styleNo: 1, modelCode: 1 }, { unique: true });
+
 module.exports = {
   User: models.User || model('User', userSchema),
   Style: models.Style || model('Style', styleSchema),
+  DevelopmentBom: models.DevelopmentBom || model('DevelopmentBom', developmentBomSchema),
   userSchema,
   workSchema,
   styleSchema,
   sizeSchema,
+  bomRowSchema,
+  developmentBomSchema,
 };
