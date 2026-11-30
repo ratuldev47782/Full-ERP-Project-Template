@@ -1,3 +1,5 @@
+// frontend/app/(Development-Pages)/rd-style-list/page.js
+
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

@@ -56,7 +56,7 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  *
  * Every Mongoose model of the project is defined in this single file.
  *
- * Current schema: THREE collections.
+ * Current schema: FOUR collections.
  *
  * 1) users
  * --------
@@ -97,10 +97,13 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * styleNo         development style no, stored upper-case
  * modelCode       model / color code, stored upper-case
  * registeredBy    embedded { userId, username } of the person who created the BOM
- * rows            embedded array of BOM rows (category, gmtsModel, materialName,
- *                 materialModelCode, materialDescription, articleCode,
- *                 materialColorName, cuttableWidth, wastage, size, unit,
- *                 supplier, countryOrigin). SL is the array position.
+ * rows            embedded array of BOM rows (rowId, category, gmtsModel,
+ *                 materialName, materialModelCode, materialDescription,
+ *                 articleCode, materialColorName, cuttableWidth, consumption,
+ *                 wastage, size, unit, supplier, countryOrigin).
+ *                 SL is the array position. rowId is a stable id that purchase
+ *                 orders point to. Required / Ordered / Remaining qty are NOT
+ *                 stored, they are calculated (see requirements.js).
  * createdAt, updatedAt
  *
  * Mongo collection name: 'DevelopmentBOM' (model name: DevelopmentBom).
@@ -108,6 +111,25 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * same style no + model code, so it cannot live inside one style document.
  * The key is styleNo + modelCode and NOT the color name, because people write
  * the color differently (noir / black). Rows are embedded: no $lookup needed.
+ *
+ * 4) PurchaseOrders  (Material Purchase Orders)
+ * ---------------------------------------------
+ * _id             ObjectId (sent to the browser as `id`)
+ * poNo            unique, e.g. PO-2611-0001
+ * customer        buyer, supplier
+ * status          'Active' | 'Cancelled' (cancelled POs do not count as ordered)
+ * orderDate, deliveryDate, remarks, cancelledAt
+ * registeredBy    embedded { userId, username }, set by the server
+ * lines           embedded array: { styleNo, modelCode, rowId, category,
+ *                 materialName, materialModelCode, materialDescription,
+ *                 articleCode, materialColorName, size, unit,
+ *                 requiredQty (snapshot), qty }
+ * createdAt
+ *
+ * Mongo collection name: 'PurchaseOrders' (model name: PurchaseOrder).
+ * Why a separate collection: one PO spans many styles / models, so it cannot
+ * live inside one BOM or style document. Lines are embedded: no $lookup needed.
+ * "Ordered qty" is never stored; it is summed from the lines of Active POs.
  */
 
 const { Schema, model, models } = require('mongoose');
@@ -208,6 +230,8 @@ styleSchema.index({ styleNo: 1, colorName: 1 }, { unique: true });
 
 const bomRowSchema = new Schema(
   {
+    // Stable id of the row. Purchase orders point to it. Assigned by the server.
+    rowId: { type: String, trim: true, default: '' },
     category: { type: String, required: true, enum: ['Fabric', 'Accessories', 'Print & Embroidery', 'Packing', 'Others'] },
     gmtsModel: { type: String, trim: true, default: '', maxlength: 80 },
     materialName: { type: String, required: true, trim: true, maxlength: 120 },
@@ -216,6 +240,7 @@ const bomRowSchema = new Schema(
     articleCode: { type: String, trim: true, default: '', maxlength: 80 },
     materialColorName: { type: String, trim: true, default: '', maxlength: 80 },
     cuttableWidth: { type: String, trim: true, default: '', maxlength: 40 },
+    consumption: { type: Number, min: 0, default: 0 }, // per piece
     wastage: { type: Number, min: 0, max: 100, default: 0 },
     size: { type: String, trim: true, default: '', maxlength: 60 },
     unit: { type: String, required: true, trim: true, maxlength: 20 },
@@ -243,14 +268,67 @@ const developmentBomSchema = new Schema(
 // One BOM per style no + model code. Color name is NOT part of the key.
 developmentBomSchema.index({ styleNo: 1, modelCode: 1 }, { unique: true });
 
+/* ------------------------------------------------------------------ */
+/* PurchaseOrders                                                     */
+/* ------------------------------------------------------------------ */
+
+const poLineSchema = new Schema(
+  {
+    styleNo: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    modelCode: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    rowId: { type: String, required: true, trim: true },
+    category: { type: String, required: true, trim: true, maxlength: 40 },
+    materialName: { type: String, required: true, trim: true, maxlength: 120 },
+    materialModelCode: { type: String, trim: true, default: '', maxlength: 80 },
+    materialDescription: { type: String, trim: true, default: '', maxlength: 300 },
+    articleCode: { type: String, trim: true, default: '', maxlength: 80 },
+    materialColorName: { type: String, trim: true, default: '', maxlength: 80 },
+    size: { type: String, trim: true, default: '', maxlength: 60 },
+    unit: { type: String, required: true, trim: true, maxlength: 20 },
+    requiredQty: { type: Number, default: 0 }, // snapshot of the BOM requirement when the PO was made
+    qty: { type: Number, required: true, min: 0.001 },
+  },
+  { _id: false }
+);
+
+const purchaseOrderSchema = new Schema(
+  {
+    poNo: { type: String, required: true, unique: true, trim: true, maxlength: 30 },
+    customer: { type: String, required: true, trim: true, maxlength: 80 },
+    supplier: { type: String, required: true, trim: true, maxlength: 120 },
+    status: { type: String, enum: ['Active', 'Cancelled'], default: 'Active' },
+    orderDate: { type: Date, required: true },
+    deliveryDate: { type: Date, default: null },
+    remarks: { type: String, trim: true, default: '', maxlength: 500 },
+    registeredBy: { type: registeredBySchema, required: true },
+    cancelledAt: { type: Date, default: null },
+    lines: {
+      type: [poLineSchema],
+      validate: { validator: (v) => Array.isArray(v) && v.length > 0, message: 'Add at least one material line.' },
+    },
+  },
+  {
+    timestamps: { createdAt: 'createdAt', updatedAt: false },
+    collection: 'PurchaseOrders',
+    versionKey: false,
+    minimize: false,
+  }
+);
+
+// Makes "ordered qty per BOM row" fast.
+purchaseOrderSchema.index({ 'lines.rowId': 1 });
+
 module.exports = {
   User: models.User || model('User', userSchema),
   Style: models.Style || model('Style', styleSchema),
   DevelopmentBom: models.DevelopmentBom || model('DevelopmentBom', developmentBomSchema),
+  PurchaseOrder: models.PurchaseOrder || model('PurchaseOrder', purchaseOrderSchema),
   userSchema,
   workSchema,
   styleSchema,
   sizeSchema,
   bomRowSchema,
   developmentBomSchema,
+  purchaseOrderSchema,
+  poLineSchema,
 };

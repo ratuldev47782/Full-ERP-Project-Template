@@ -11,6 +11,7 @@ const userController = require('../controllers/userControllers/userController');
 const adminController = require('../controllers/userControllers/adminController');
 const styleController = require('../controllers/DevelopmentControllers/styleController');
 const bomController = require('../controllers/DevelopmentControllers/bomController');
+const poController = require('../controllers/DevelopmentControllers/poController');
 const { authMiddleware, adminMiddleware } = require('../middleware/authMiddleware');
 
 const router = express.Router();
@@ -34,5 +35,14 @@ router.patch('/styles/:id', authMiddleware, styleController.uploadStyleImage, st
 // ---- Development: BOM Registration (keyed by style no + model code; needs express.json()) ----
 router.get('/bom', authMiddleware, bomController.getBom);
 router.put('/bom', authMiddleware, bomController.saveBom);
+
+// ---- Development: Material Purchase Orders (created from the BOMs; needs express.json()) ----
+// The fixed paths below ('/po/customers' etc.) must stay above any future '/po/:id' GET route.
+router.get('/po/customers', authMiddleware, poController.listCustomers);
+router.get('/po/suppliers', authMiddleware, poController.listSuppliers);
+router.get('/po/materials', authMiddleware, poController.listMaterials);
+router.get('/po', authMiddleware, poController.listPos);
+router.post('/po', authMiddleware, poController.createPo);
+router.patch('/po/:id/cancel', authMiddleware, poController.cancelPo);
 
 module.exports = router;

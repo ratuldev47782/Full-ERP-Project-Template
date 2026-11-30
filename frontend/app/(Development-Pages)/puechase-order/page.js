@@ -1,0 +1,725 @@
+// frontend/app/(Development-Pages)/puechase-order/page.js
+
+'use client';
+
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, Loader2, Plus, Save, Search, X } from 'lucide-react';
+import AppShell, { API_URL, isAdminUser } from '../../components/AppShell';
+
+/* ---------- theme constants (Flat Teal & Zinc) ---------- */
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700/40';
+const inputCls =
+  'w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-[13px] text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-teal-700 focus:ring-2 focus:ring-teal-700/25 disabled:bg-zinc-50 disabled:text-zinc-500';
+const btnSecondary = `rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-60 ${focus}`;
+const btnSmall = `rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-60 ${focus}`;
+const btnDanger = `rounded-md border border-red-300 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-60 ${focus}`;
+const btnPrimary = `rounded-md bg-teal-800 px-4 py-2 text-sm font-medium text-white hover:bg-teal-900 disabled:opacity-60 ${focus}`;
+const th = 'px-3 py-2.5 font-medium whitespace-nowrap';
+const td = 'px-3 py-2 align-top';
+const thead = 'sticky top-0 z-10 border-b border-zinc-300 bg-zinc-50 text-zinc-500';
+const labelCls = 'mb-0.5 block text-xs font-medium text-zinc-700';
+
+const API = `${API_URL}/api`;
+const todayISO = () => new Date().toISOString().slice(0, 10);
+const fmtDate = (iso) =>
+  iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-') : '—';
+const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
+const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
+const groupKey = (g) => `${g.styleNo}|${g.modelCode}`;
+
+/* ---------- every BOM field, shown the same way in the form and in expanded POs ---------- */
+// num: formatted as a quantity (null / undefined on older POs shows a dash).
+const MAT_COLS = [
+  { key: 'styleNo', label: 'Style no', cls: 'whitespace-nowrap font-semibold' },
+  { key: 'modelCode', label: 'Model no', cls: 'whitespace-nowrap' },
+  { key: 'category', label: 'Category', cls: 'whitespace-nowrap' },
+  { key: 'gmtsModel', label: 'GMTS model' },
+  { key: 'materialName', label: 'Material name', cls: 'min-w-[160px]' },
+  { key: 'materialModelCode', label: 'Material model code' },
+  { key: 'materialDescription', label: 'Material description', cls: 'min-w-[220px] max-w-[280px] whitespace-pre-wrap text-zinc-700' },
+  { key: 'articleCode', label: 'Article code' },
+  { key: 'materialColorName', label: 'Material color' },
+  { key: 'cuttableWidth', label: 'Cuttable width' },
+  { key: 'size', label: 'Size' },
+  { key: 'unit', label: 'Unit' },
+  { key: 'consumption', label: 'Consumption', num: true },
+  { key: 'wastage', label: 'Wastage %', num: true },
+  { key: 'supplier', label: 'Supplier' },
+  { key: 'countryOrigin', label: 'Country origin' },
+];
+
+const matValue = (col, row) => {
+  const v = row[col.key];
+  if (col.num) return v === null || v === undefined ? '—' : fmtQty(v);
+  return v || '—';
+};
+
+const MatHead = () =>
+  MAT_COLS.map((c) => (
+    <th key={c.key} className={`${th} ${c.num ? 'text-right' : ''}`}>
+      {c.label}
+    </th>
+  ));
+
+const MatCells = ({ row }) =>
+  MAT_COLS.map((c) => (
+    <td key={c.key} className={`${td} ${c.num ? 'text-right' : ''} ${c.cls || ''}`}>
+      {matValue(c, row)}
+    </td>
+  ));
+
+/* ---------- PO search ---------- */
+const KIND_ORDER = ['PO no', 'Style no', 'Model no', 'Buyer', 'Supplier', 'Material', 'Material code', 'Article code'];
+
+function buildIndex(pos) {
+  const haystacks = new Map(); // po id -> lower-case text of everything searchable
+  const sugg = new Map(); // kind|value -> { kind, value, links:Set }
+  const add = (kind, value, link) => {
+    const v = String(value || '').trim();
+    if (!v) return;
+    const k = `${kind}|${v.toLowerCase()}`;
+    const s = sugg.get(k) || { kind, value: v, links: new Set() };
+    if (link) s.links.add(link);
+    sugg.set(k, s);
+  };
+
+  pos.forEach((po) => {
+    const parts = [po.poNo, po.customer, po.supplier, po.status, po.registeredBy?.username];
+    add('PO no', po.poNo, po.supplier);
+    add('Buyer', po.customer);
+    add('Supplier', po.supplier);
+    (po.lines || []).forEach((l) => {
+      parts.push(l.styleNo, l.modelCode, l.gmtsModel, l.materialName, l.materialModelCode, l.articleCode, l.materialColorName, l.category);
+      add('Style no', l.styleNo, l.modelCode);
+      add('Model no', l.modelCode, l.styleNo); // model no is searchable and suggested
+      add('Material', l.materialName);
+      add('Material code', l.materialModelCode);
+      add('Article code', l.articleCode);
+    });
+    haystacks.set(po.id, parts.filter(Boolean).join(' ').toLowerCase());
+  });
+  return { haystacks, suggestions: [...sugg.values()] };
+}
+
+function PurchaseOrders({ user }) {
+  const [pos, setPos] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState(null); // { type: 'ok' | 'error', text }
+
+  // Any number of POs can be open at the same time.
+  const [expanded, setExpanded] = useState({}); // poId -> true
+  const [showCancelled, setShowCancelled] = useState(false); // cancelled POs are hidden unless ticked
+
+  // search
+  const [query, setQuery] = useState('');
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+
+  // new PO form
+  const [showForm, setShowForm] = useState(false);
+  const [customers, setCustomers] = useState([]);
+  const [customer, setCustomer] = useState('');
+  const [suppliers, setSuppliers] = useState([]);
+  const [supplier, setSupplier] = useState('');
+  const [groups, setGroups] = useState([]); // style + model groups with their material rows
+  const [picked, setPicked] = useState({}); // groupKey -> true/false
+  const [qtys, setQtys] = useState({}); // rowId -> order qty (string)
+  const [matLoading, setMatLoading] = useState(false);
+  const [orderDate, setOrderDate] = useState(todayISO());
+  const [deliveryDate, setDeliveryDate] = useState('');
+  const [remarks, setRemarks] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const call = useCallback(
+    async (url, opts = {}) => {
+      const res = await fetch(`${API}${url}`, { ...opts, headers: { ...authHeaders(user), ...(opts.headers || {}) } });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Request failed.');
+      return data;
+    },
+    [user]
+  );
+
+  const loadPos = useCallback(async () => {
+    setLoading(true);
+    try {
+      setPos((await call('/po')).pos || []);
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    } finally {
+      setLoading(false);
+    }
+  }, [call]);
+
+  useEffect(() => {
+    loadPos();
+    call('/po/customers')
+      .then((d) => setCustomers(d.customers || []))
+      .catch((err) => setMessage({ type: 'error', text: err.message }));
+  }, [loadPos, call]);
+
+  /* ---------- search ---------- */
+  const cancelledCount = useMemo(() => pos.filter((p) => p.status === 'Cancelled').length, [pos]);
+  // Search and suggestions only use what is visible, so a hidden PO never shows up in them.
+  const visiblePos = useMemo(() => (showCancelled ? pos : pos.filter((p) => p.status !== 'Cancelled')), [pos, showCancelled]);
+
+  const index = useMemo(() => buildIndex(visiblePos), [visiblePos]);
+
+  const filtered = useMemo(() => {
+    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return visiblePos;
+    return visiblePos.filter((po) => {
+      const hay = index.haystacks.get(po.id) || '';
+      return tokens.every((t) => hay.includes(t));
+    });
+  }, [visiblePos, index, query]);
+
+  const suggestions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const hits = index.suggestions
+      .filter((s) => s.value.toLowerCase().includes(q))
+      .sort((a, b) => {
+        const as = a.value.toLowerCase().startsWith(q) ? 0 : 1;
+        const bs = b.value.toLowerCase().startsWith(q) ? 0 : 1;
+        return as - bs || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.value.localeCompare(b.value);
+      });
+    // Up to 3 per kind, so Model no suggestions are never pushed out by other kinds.
+    const perKind = {};
+    return hits
+      .filter((s) => {
+        perKind[s.kind] = (perKind[s.kind] || 0) + 1;
+        return perKind[s.kind] <= 3;
+      })
+      .sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind))
+      .slice(0, 14);
+  }, [index, query]);
+
+  const applySuggestion = (s) => {
+    setQuery(s.value);
+    setSuggestOpen(false);
+    setActive(-1);
+  };
+
+  const onSearchKey = (e) => {
+    if (e.key === 'ArrowDown' && suggestions.length) {
+      e.preventDefault();
+      setSuggestOpen(true);
+      setActive((a) => (a + 1) % suggestions.length);
+    } else if (e.key === 'ArrowUp' && suggestions.length) {
+      e.preventDefault();
+      setActive((a) => (a <= 0 ? suggestions.length - 1 : a - 1));
+    } else if (e.key === 'Enter') {
+      if (suggestOpen && active >= 0 && suggestions[active]) {
+        e.preventDefault();
+        applySuggestion(suggestions[active]);
+      } else {
+        setSuggestOpen(false);
+      }
+    } else if (e.key === 'Escape') {
+      setSuggestOpen(false);
+      setActive(-1);
+    }
+  };
+
+  /* ---------- expand / collapse (independent per PO) ---------- */
+  const toggle = (id) => setExpanded((m) => ({ ...m, [id]: !m[id] }));
+  const expandAll = () => setExpanded(Object.fromEntries(filtered.map((p) => [p.id, true])));
+  const collapseAll = () => setExpanded({});
+  const openCount = filtered.filter((p) => expanded[p.id]).length;
+
+  /* ---------- new PO form ---------- */
+  const resetForm = () => {
+    setCustomer('');
+    setSuppliers([]);
+    setSupplier('');
+    setGroups([]);
+    setPicked({});
+    setQtys({});
+    setOrderDate(todayISO());
+    setDeliveryDate('');
+    setRemarks('');
+  };
+
+  const openNew = () => {
+    resetForm();
+    setMessage(null);
+    setShowForm(true);
+  };
+
+  const pickCustomer = async (c) => {
+    setCustomer(c);
+    setSupplier('');
+    setSuppliers([]);
+    setGroups([]);
+    setPicked({});
+    setQtys({});
+    if (!c) return;
+    try {
+      setSuppliers((await call(`/po/suppliers?customer=${encodeURIComponent(c)}`)).suppliers || []);
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    }
+  };
+
+  const pickSupplier = async (s) => {
+    setSupplier(s);
+    setGroups([]);
+    setPicked({});
+    setQtys({});
+    if (!s) return;
+    setMatLoading(true);
+    try {
+      const list = (await call(`/po/materials?customer=${encodeURIComponent(customer)}&supplier=${encodeURIComponent(s)}`)).groups || [];
+      setGroups(list);
+      setPicked(Object.fromEntries(list.map((g) => [groupKey(g), true])));
+      // Start with the remaining qty on every line; change what you do not want to order now.
+      setQtys(Object.fromEntries(list.flatMap((g) => g.items.map((it) => [it.rowId, it.remainingQty > 0 ? String(it.remainingQty) : '']))));
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    } finally {
+      setMatLoading(false);
+    }
+  };
+
+  const setAllPicked = (value) => setPicked(Object.fromEntries(groups.map((g) => [groupKey(g), value])));
+
+  const lines = useMemo(
+    () => groups.filter((g) => picked[groupKey(g)]).flatMap((g) => g.items.map((it) => ({ g, it, row: { ...it, styleNo: g.styleNo, modelCode: g.modelCode } }))),
+    [groups, picked]
+  );
+
+  const orderedLines = lines.filter(({ it }) => Number(qtys[it.rowId]) > 0);
+  const unitTotals = useMemo(() => {
+    const m = new Map();
+    orderedLines.forEach(({ it }) => m.set(it.unit, (m.get(it.unit) || 0) + Number(qtys[it.rowId])));
+    return [...m.entries()];
+  }, [orderedLines, qtys]);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!customer) return setMessage({ type: 'error', text: 'Select a buyer.' });
+    if (!supplier) return setMessage({ type: 'error', text: 'Select a supplier.' });
+    if (!orderDate) return setMessage({ type: 'error', text: 'Order date is required.' });
+    if (deliveryDate && deliveryDate < orderDate) return setMessage({ type: 'error', text: 'Delivery date cannot be before the order date.' });
+    if (orderedLines.length === 0) return setMessage({ type: 'error', text: 'Enter an order quantity for at least one material.' });
+    const over = orderedLines.find(({ it }) => Number(qtys[it.rowId]) > it.remainingQty + 0.0005);
+    if (over) return setMessage({ type: 'error', text: `${over.g.styleNo} / ${over.it.materialName}: order qty is more than the remaining ${fmtQty(over.it.remainingQty)}.` });
+
+    setSaving(true);
+    setMessage(null);
+    try {
+      const data = await call('/po', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customer,
+          supplier,
+          orderDate,
+          deliveryDate,
+          remarks,
+          lines: orderedLines.map(({ it }) => ({ rowId: it.rowId, qty: Number(qtys[it.rowId]) })),
+        }),
+      });
+      setMessage({ type: 'ok', text: `Purchase order ${data.po.poNo} saved with ${data.po.lines.length} material line${data.po.lines.length === 1 ? '' : 's'}.` });
+      resetForm();
+      setShowForm(false);
+      loadPos();
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /* ---------- cancel ---------- */
+  const canCancel = (po) => po.status === 'Active' && (isAdminUser(user) || String(po.registeredBy?.userId) === String(user?.id));
+  const cancelPo = async (po) => {
+    if (!window.confirm(`Cancel ${po.poNo}? Its quantities will become available to order again.`)) return;
+    try {
+      await call(`/po/${po.id}/cancel`, { method: 'PATCH' });
+      setMessage({ type: 'ok', text: `${po.poNo} cancelled.` });
+      loadPos();
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    }
+  };
+
+  const banner = message ? (
+    <div
+      role={showForm ? 'alert' : 'status'}
+      className={`mb-3 rounded-md border border-l-4 border-zinc-300 bg-white px-4 py-2.5 text-sm ${
+        message.type === 'ok' ? 'border-l-teal-700 text-zinc-800' : 'border-l-red-700 text-red-700'
+      }`}
+    >
+      {message.text}
+    </div>
+  ) : null;
+
+  const listColSpan = 11;
+
+  return (
+    <div className="text-zinc-900">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-semibold text-zinc-900">Material Purchase Orders</h2>
+          <p className="mt-0.5 text-sm tabular-nums text-zinc-500">
+            {loading
+              ? 'Loading…'
+              : `${pos.length - cancelledCount} active purchase order${pos.length - cancelledCount === 1 ? '' : 's'}${cancelledCount ? `, ${cancelledCount} cancelled` : ''}`}
+          </p>
+        </div>
+        {!showForm ? (
+          <button type="button" onClick={openNew} className={btnPrimary}>
+            <span className="inline-flex items-center gap-2">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              New purchase order
+            </span>
+          </button>
+        ) : null}
+      </div>
+
+      {banner}
+
+      {/* ---------- New PO ---------- */}
+      {showForm ? (
+        <form onSubmit={submit} className="mb-6 rounded-md border border-zinc-300 bg-white" noValidate>
+          <div className="flex items-start justify-between gap-3 border-b border-zinc-200 px-4 py-2.5">
+            <div>
+              <h3 className="text-sm font-semibold text-zinc-900">New purchase order</h3>
+              <p className="mt-0.5 text-xs text-zinc-500">One PO is for one buyer and one supplier. Materials can come from many styles and models.</p>
+            </div>
+            <button type="button" onClick={() => setShowForm(false)} disabled={saving} aria-label="Close form" className={`rounded-md p-1.5 text-zinc-500 hover:bg-zinc-50 disabled:opacity-60 ${focus}`}>
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="space-y-3 px-4 py-3">
+            <div className="grid gap-3 md:grid-cols-5">
+              <div>
+                <label className={labelCls}>Buyer<span className="text-red-700"> *</span></label>
+                <select value={customer} onChange={(e) => pickCustomer(e.target.value)} className={inputCls}>
+                  <option value="">Select buyer</option>
+                  {customers.map((c) => <option key={c}>{c}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className={labelCls}>Supplier<span className="text-red-700"> *</span></label>
+                <select value={supplier} onChange={(e) => pickSupplier(e.target.value)} disabled={!customer} className={inputCls}>
+                  <option value="">{customer ? (suppliers.length ? 'Select supplier' : 'No suppliers in this buyer\u2019s BOMs') : 'Select buyer first'}</option>
+                  {suppliers.map((s) => <option key={s}>{s}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className={labelCls}>Order date<span className="text-red-700"> *</span></label>
+                <input type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} className={`${inputCls} tabular-nums`} />
+              </div>
+              <div>
+                <label className={labelCls}>Delivery date</label>
+                <input type="date" min={orderDate} value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className={`${inputCls} tabular-nums`} />
+              </div>
+              <div>
+                <label className={labelCls}>Remarks</label>
+                <input value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Optional" className={inputCls} />
+              </div>
+            </div>
+
+            {matLoading ? (
+              <div className="flex items-center gap-2 text-xs text-zinc-500">
+                <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Loading BOM materials…
+              </div>
+            ) : null}
+
+            {supplier && !matLoading && groups.length === 0 ? (
+              <p className="rounded-md border border-dashed border-zinc-300 px-4 py-6 text-center text-xs text-zinc-500">
+                No BOM material of this buyer is assigned to {supplier}.
+              </p>
+            ) : null}
+
+            {groups.length > 0 ? (
+              <>
+                {/* Styles / models */}
+                <div className="rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2">
+                  <div className="mb-1.5 flex items-center justify-between gap-3">
+                    <p className="text-xs font-medium text-zinc-700">
+                      Styles and models <span className="font-normal tabular-nums text-zinc-500">({groups.filter((g) => picked[groupKey(g)]).length} of {groups.length} selected)</span>
+                    </p>
+                    <div className="flex gap-3 text-xs">
+                      <button type="button" onClick={() => setAllPicked(true)} className={`text-teal-800 hover:underline ${focus}`}>Select all</button>
+                      <button type="button" onClick={() => setAllPicked(false)} className={`text-zinc-600 hover:underline ${focus}`}>Clear</button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {groups.map((g) => {
+                      const k = groupKey(g);
+                      return (
+                        <label key={k} className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1 text-xs ${picked[k] ? 'border-teal-700 bg-white text-zinc-900' : 'border-zinc-300 bg-white text-zinc-500'}`}>
+                          <input type="checkbox" checked={Boolean(picked[k])} onChange={(e) => setPicked((p) => ({ ...p, [k]: e.target.checked }))} className="accent-teal-800" />
+                          <span className="font-semibold">{g.styleNo}</span>
+                          <span>/ {g.modelCode}</span>
+                          <span className="tabular-nums text-zinc-500">{fmtQty(g.orderQty)} pcs</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Materials: every BOM field */}
+                <div className="overflow-auto rounded-md border border-zinc-300">
+                  <table className="w-full min-w-[2600px] text-left text-[13px]">
+                    <thead className={thead}>
+                      <tr>
+                        <MatHead />
+                        <th className={`${th} text-right`}>BOM required</th>
+                        <th className={`${th} text-right`}>Already ordered</th>
+                        <th className={`${th} text-right`}>Remaining</th>
+                        <th className={`${th} text-right`}>Order qty</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
+                      {lines.length === 0 ? (
+                        <tr>
+                          <td colSpan={MAT_COLS.length + 4} className="px-4 py-8 text-center text-sm text-zinc-500">Select at least one style and model above.</td>
+                        </tr>
+                      ) : (
+                        lines.map(({ g, it, row }) => {
+                          const v = qtys[it.rowId] ?? '';
+                          const over = Number(v) > it.remainingQty + 0.0005;
+                          const none = it.remainingQty <= 0;
+                          return (
+                            <tr key={it.rowId} className="hover:bg-zinc-50">
+                              <MatCells row={row} />
+                              <td className={`${td} text-right`} title={it.consumption ? undefined : 'Enter the consumption in the BOM first'}>{fmtQty(it.requiredQty)}</td>
+                              <td className={`${td} text-right`}>{fmtQty(it.orderedQty)}</td>
+                              <td className={`${td} text-right font-semibold ${it.remainingQty < 0 ? 'text-red-700' : 'text-teal-800'}`}>{fmtQty(it.remainingQty)}</td>
+                              <td className={`${td} w-32`}>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={v}
+                                  disabled={none}
+                                  onChange={(e) => setQtys((q) => ({ ...q, [it.rowId]: e.target.value }))}
+                                  aria-label={`Order qty ${g.styleNo} ${it.materialName}`}
+                                  placeholder={none ? 'Fully ordered' : '0'}
+                                  className={`${inputCls} text-right tabular-nums ${over ? 'border-red-700 text-red-700' : ''}`}
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <p className="text-xs tabular-nums text-zinc-600">
+                  <span className="font-medium text-zinc-900">{orderedLines.length}</span> line{orderedLines.length === 1 ? '' : 's'} to order
+                  {unitTotals.length ? ' · ' : ''}
+                  {unitTotals.map(([unit, total]) => `${fmtQty(total)} ${unit}`).join(', ')}
+                </p>
+              </>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-zinc-200 px-4 py-3">
+            <button type="button" onClick={() => setShowForm(false)} disabled={saving} className={btnSecondary}>Cancel</button>
+            <button type="submit" disabled={saving || orderedLines.length === 0} className={btnPrimary}>
+              <span className="inline-flex items-center gap-2">
+                {saving ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Save className="h-4 w-4" aria-hidden="true" />}
+                {saving ? 'Saving…' : 'Save purchase order'}
+              </span>
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {/* ---------- PO list ---------- */}
+      <section className="rounded-md border border-zinc-300 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-900">Purchase orders</h3>
+            {query.trim() ? (
+              <p className="mt-0.5 text-xs tabular-nums text-zinc-500">{filtered.length} of {visiblePos.length} match</p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-700">
+              <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} className="accent-teal-800" />
+              Show cancelled{cancelledCount ? ` (${cancelledCount})` : ''}
+            </label>
+            <button type="button" onClick={expandAll} disabled={filtered.length === 0} className={btnSmall}>Expand all</button>
+            <button type="button" onClick={collapseAll} disabled={openCount === 0} className={btnSmall}>Collapse all</button>
+
+            {/* Search with suggestions */}
+            <div className="relative w-full sm:w-80">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
+              <input
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setSuggestOpen(true);
+                  setActive(-1);
+                }}
+                onFocus={() => setSuggestOpen(true)}
+                onBlur={() => setSuggestOpen(false)}
+                onKeyDown={onSearchKey}
+                role="combobox"
+                aria-expanded={suggestOpen && suggestions.length > 0}
+                aria-controls="po-suggestions"
+                aria-autocomplete="list"
+                aria-label="Search purchase orders"
+                placeholder="Search PO no, style no, model no, supplier"
+                className={`${inputCls} pl-9 pr-8`}
+              />
+              {query ? (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setQuery('');
+                    setActive(-1);
+                  }}
+                  aria-label="Clear search"
+                  className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-500 hover:bg-zinc-100 ${focus}`}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
+
+              {suggestOpen && query.trim() && suggestions.length > 0 ? (
+                <ul
+                  id="po-suggestions"
+                  role="listbox"
+                  onMouseDown={(e) => e.preventDefault()} // keep focus in the input so a click is not lost
+                  className="absolute right-0 z-30 mt-1 max-h-80 w-full min-w-[20rem] overflow-auto rounded-md border border-zinc-300 bg-white shadow-sm"
+                >
+                  {suggestions.map((s, i) => (
+                    <li key={`${s.kind}|${s.value}`} role="option" aria-selected={i === active}>
+                      <button
+                        type="button"
+                        onClick={() => applySuggestion(s)}
+                        className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs ${i === active ? 'bg-teal-50' : 'hover:bg-zinc-50'} ${focus}`}
+                      >
+                        <span className="min-w-0 truncate">
+                          <span className="font-semibold text-zinc-900">{s.value}</span>
+                          {s.links.size > 0 && (s.kind === 'Model no' || s.kind === 'Style no') ? (
+                            <span className="ml-2 text-zinc-500">
+                              {s.kind === 'Model no' ? 'Style' : 'Model'} {[...s.links].slice(0, 3).join(', ')}
+                              {s.links.size > 3 ? ` +${s.links.size - 3}` : ''}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="shrink-0 rounded-md border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 text-[11px] text-zinc-600">{s.kind}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-auto">
+          <table className="w-full min-w-[1000px] text-left text-[13px]">
+            <thead className={thead}>
+              <tr>
+                <th className={`${th} w-8`} />
+                <th className={th}>PO no</th>
+                <th className={th}>Buyer</th>
+                <th className={th}>Supplier</th>
+                <th className={th}>Order date</th>
+                <th className={th}>Delivery</th>
+                <th className={`${th} text-right`}>Lines</th>
+                <th className={th}>Status</th>
+                <th className={th}>Registered by</th>
+                <th className={th}>Created</th>
+                <th className={th}>Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
+              {loading ? (
+                <tr><td colSpan={listColSpan} className="px-4 py-12 text-center text-sm text-zinc-500">Loading purchase orders…</td></tr>
+              ) : visiblePos.length === 0 ? (
+                <tr>
+                  <td colSpan={listColSpan} className="px-4 py-12 text-center text-sm text-zinc-500">
+                    {pos.length === 0
+                      ? 'No purchase orders yet. Select New purchase order to create the first one.'
+                      : 'No active purchase orders. Tick Show cancelled to see the cancelled ones.'}
+                  </td>
+                </tr>
+              ) : filtered.length === 0 ? (
+                <tr><td colSpan={listColSpan} className="px-4 py-12 text-center text-sm text-zinc-500">No purchase orders match your search.</td></tr>
+              ) : (
+                filtered.map((po) => {
+                  const open = Boolean(expanded[po.id]);
+                  return (
+                    <Fragment key={po.id}>
+                      <tr className={`hover:bg-zinc-50 ${po.status === 'Cancelled' ? 'text-zinc-400' : ''}`}>
+                        <td className={td}>
+                          <button type="button" onClick={() => toggle(po.id)} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} lines of ${po.poNo}`} className={`rounded-md p-0.5 text-zinc-500 hover:bg-zinc-100 ${focus}`}>
+                            {open ? <ChevronDown className="h-4 w-4" aria-hidden="true" /> : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
+                          </button>
+                        </td>
+                        <td className={`${td} whitespace-nowrap font-semibold`}>{po.poNo}</td>
+                        <td className={td}>{po.customer}</td>
+                        <td className={td}>{po.supplier}</td>
+                        <td className={`${td} whitespace-nowrap`}>{fmtDate(po.orderDate)}</td>
+                        <td className={`${td} whitespace-nowrap`}>{fmtDate(po.deliveryDate)}</td>
+                        <td className={`${td} text-right`}>{po.lines.length}</td>
+                        <td className={td}>
+                          <span className={`rounded-md border px-1.5 py-0.5 text-xs ${po.status === 'Active' ? 'border-teal-700 text-teal-800' : 'border-zinc-300 text-zinc-500'}`}>{po.status}</span>
+                        </td>
+                        <td className={td}>{po.registeredBy?.username || '—'}</td>
+                        <td className={`${td} whitespace-nowrap`}>{fmtDate(po.createdAt)}</td>
+                        <td className={td}>
+                          {canCancel(po) ? (
+                            <button type="button" onClick={() => cancelPo(po)} className={btnDanger}>Cancel PO</button>
+                          ) : (
+                            <span className="text-zinc-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                      {open ? (
+                        <tr>
+                          <td colSpan={listColSpan} className="bg-zinc-50 px-4 py-3">
+                            {po.remarks ? <p className="mb-2 text-xs text-zinc-600">Remarks: {po.remarks}</p> : null}
+                            <div className="overflow-auto rounded-md border border-zinc-300 bg-white">
+                              <table className="w-full min-w-[2400px] text-left text-xs">
+                                <thead className="border-b border-zinc-300 bg-zinc-50 text-zinc-500">
+                                  <tr>
+                                    <MatHead />
+                                    <th className={`${th} text-right`}>BOM required</th>
+                                    <th className={`${th} text-right`}>Ordered here</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
+                                  {po.lines.map((l) => (
+                                    <tr key={l.rowId}>
+                                      <MatCells row={{ ...l, supplier: l.supplier || po.supplier }} />
+                                      <td className={`${td} text-right`}>{fmtQty(l.requiredQty)}</td>
+                                      <td className={`${td} text-right font-semibold`}>{fmtQty(l.qty)}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export default function PurchaseOrdersPage() {
+  return <AppShell>{({ user }) => <PurchaseOrders user={user} />}</AppShell>;
+}

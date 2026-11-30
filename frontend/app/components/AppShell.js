@@ -3,11 +3,12 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { ClipboardList, FlaskConical, Home, Loader2, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Users, X } from 'lucide-react';
+import { ClipboardList, FlaskConical, Home, Loader2, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Users, X ,ArrowDownUp} from 'lucide-react';
 
 /* The font is applied once in app/layout.js, so it is not repeated here. */
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+<ArrowDownUp />
 
 // Must match ADMIN_ROLES in backend/controllers/userControllers/userController.js
 export const ADMIN_ROLES = ['Admin'];
@@ -24,6 +25,7 @@ const LINKS = [{ href: '/', label: 'Dashboard', icon: Home }];
 const DEVELOPMENT_LINKS = [
   { href: '/rd-style-list', label: 'R&D Style List', icon: FlaskConical },
   { href: '/bom-registration', label: 'Development BOM', icon: ClipboardList },
+  { href: '/puechase-order', label: 'Material POs', icon: ArrowDownUp }
 ];
 
 // Pinned to the bottom of the sidebar and hidden for everyone whose role is not Admin.
