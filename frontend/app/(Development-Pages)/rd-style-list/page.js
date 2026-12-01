@@ -3,6 +3,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { ImagePlus, Loader2, Lock, Minus, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import AppShell, { API_URL, isAdminUser } from '../../components/AppShell';
 
@@ -11,6 +12,8 @@ const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const inputCls =
   'w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-[13px] text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-teal-700 focus:ring-2 focus:ring-teal-700/25 disabled:bg-zinc-50 disabled:text-zinc-500';
 const btnSecondary = `rounded-md border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-60 ${focus}`;
+const btnSmall = `inline-block whitespace-nowrap rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-60 ${focus}`;
+const btnSmallDanger = `inline-block whitespace-nowrap rounded-md border border-red-300 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-60 ${focus}`;
 const btnDanger = `rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-60 ${focus}`;
 const btnPrimary = `rounded-md bg-teal-800 px-4 py-2 text-sm font-medium text-white hover:bg-teal-900 disabled:opacity-60 ${focus}`;
 const th = 'px-3 py-2.5 font-medium whitespace-nowrap';
@@ -61,6 +64,20 @@ const emptyForm = () => ({
 
 const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
 
+// Links to the other pages. The BOM page selects the style by id, the PO page filters by style no + model + season.
+const bomHref = (s) => `/bom-registration?style=${encodeURIComponent(s.id)}`;
+const poHref = (s) =>
+  `/puechase-order?styleNo=${encodeURIComponent(s.styleNo)}&modelCode=${encodeURIComponent(s.modelCode)}&season=${encodeURIComponent(s.season)}`;
+
+// Why a style cannot be deleted yet (null = it can).
+const deleteBlock = (s) => {
+  const parts = [];
+  if (s.poCount > 0) parts.push(`${s.poCount} purchase order${s.poCount === 1 ? '' : 's'}`);
+  if (s.bomRows !== null && s.bomRows !== undefined) parts.push(`a BOM (${s.bomRows} row${s.bomRows === 1 ? '' : 's'})`);
+  if (!parts.length) return null;
+  return `Cannot delete style ${s.styleNo} / ${s.modelCode} (${s.season}).\n\nIt has ${parts.join(' and ')}.\n\nDelete the PO first, then the BOM, then the style.`;
+};
+
 function Field({ label, required, hint, children, className = '' }) {
   return (
     <div className={className}>
@@ -83,7 +100,7 @@ function RdStyleList({ user }) {
   const [form, setForm] = useState(emptyForm);
   const [image, setImage] = useState(null);
   const [preview, setPreview] = useState(null);
-  const [styleState, setStyleState] = useState({ status: 'idle', count: 0 }); // idle | checking | new | exists
+  const [styleState, setStyleState] = useState({ status: 'idle', count: 0 }); // idle | checking | new | exists | duplicate
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null); // { type: 'ok' | 'error', text }
   const [query, setQuery] = useState('');
@@ -93,6 +110,8 @@ function RdStyleList({ user }) {
   const season = form.seasonType && form.year ? `${form.seasonType} ${form.year}` : '';
   const minSubmission = addDays(form.orderDate || todayISO(), 10);
   const sizeTotal = useMemo(() => form.sizes.reduce((n, s) => n + (Number(s.qty) || 0), 0), [form.sizes]);
+  // Style no, model code and season are what the BOM and POs point to: locked once either exists.
+  const lockKey = Boolean(editing) && (editing.bomRows !== null && editing.bomRows !== undefined ? true : editing.poCount > 0);
 
   /* ---------- popup: Escape closes ---------- */
   useEffect(() => {
@@ -123,7 +142,7 @@ function RdStyleList({ user }) {
     load(user);
   }, [load, user]);
 
-  /* ---------- style no. existence check (debounced) ---------- */
+  /* ---------- style no + model + season check (debounced) ---------- */
   useEffect(() => {
     const no = form.styleNo.trim();
     if (no.length < 2) {
@@ -133,15 +152,16 @@ function RdStyleList({ user }) {
     setStyleState({ status: 'checking', count: 0 });
     const t = setTimeout(async () => {
       try {
-        const res = await fetch(`${API}/styles/check?styleNo=${encodeURIComponent(no)}&excludeId=${editing?.id || ''}`, { headers: authHeaders(user) });
+        const qs = new URLSearchParams({ styleNo: no, modelCode: form.modelCode.trim(), season, excludeId: editing?.id || '' });
+        const res = await fetch(`${API}/styles/check?${qs}`, { headers: authHeaders(user) });
         const data = await res.json();
-        setStyleState({ status: data.count > 0 ? 'exists' : 'new', count: data.count || 0 });
+        setStyleState({ status: data.duplicate ? 'duplicate' : data.count > 0 ? 'exists' : 'new', count: data.count || 0 });
       } catch {
         setStyleState({ status: 'idle', count: 0 });
       }
     }, 400);
     return () => clearTimeout(t);
-  }, [form.styleNo, user, editing?.id]);
+  }, [form.styleNo, form.modelCode, season, user, editing?.id]);
 
   /* ---------- image ---------- */
   const pickImage = (e) => {
@@ -234,6 +254,7 @@ function RdStyleList({ user }) {
       ['submissionDate', 'Submission date'],
     ];
     for (const [key, label] of required) if (!String(form[key]).trim()) return `${label} is required.`;
+    if (styleState.status === 'duplicate') return 'This style no + model code + season is already registered. Use a different model code or season.';
     if (form.submissionDate < minSubmission) return 'Submission date must be at least 10 days after the order date.';
     if (!form.orderQty || form.orderQty < 1) return 'Sample order quantity must be at least 1.';
     if (!form.sizes.some((s) => s.size.trim() && Number(s.qty) > 0)) return 'Add at least one size with a quantity.';
@@ -266,7 +287,7 @@ function RdStyleList({ user }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not save the style.');
 
-      setMessage({ type: 'ok', text: `Style ${data.style.styleNo} (${data.style.colorName}) ${editing ? 'updated' : 'saved'}.` });
+      setMessage({ type: 'ok', text: `Style ${data.style.styleNo} / ${data.style.modelCode} (${data.style.colorName}) ${editing ? 'updated' : 'saved'}.` });
       reset();
       setEditing(null);
       setShowForm(false);
@@ -278,16 +299,39 @@ function RdStyleList({ user }) {
     }
   };
 
+  /* ---------- delete ---------- */
+  const removeStyle = async (s) => {
+    const blocked = deleteBlock(s);
+    if (blocked) {
+      window.alert(blocked);
+      return;
+    }
+    if (!window.confirm(`Delete style ${s.styleNo} / ${s.modelCode} (${s.season})?\n\nThis cannot be undone.`)) return;
+    setMessage(null);
+    try {
+      const res = await fetch(`${API}/styles/${s.id}`, { method: 'DELETE', headers: authHeaders(user) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Could not delete the style.');
+      setMessage({ type: 'ok', text: `Style ${s.styleNo} / ${s.modelCode} (${s.season}) deleted.` });
+      load(user);
+    } catch (err) {
+      window.alert(err.message); // the server re-checks: show its reason too
+      setMessage({ type: 'error', text: err.message });
+    }
+  };
+
+  const q = query.toLowerCase();
   const filtered = styles.filter((s) =>
-    [s.styleNo, s.customer, s.brandName, s.colorName, s.modelCode, s.buyerDeveloper, s.hkdDeveloper, ...(s.sizes || []).map((z) => z.size)].some((v) => (v || '').toLowerCase().includes(query.toLowerCase()))
+    [s.styleNo, s.customer, s.brandName, s.season, s.colorName, s.modelCode, s.buyerDeveloper, s.hkdDeveloper, ...(s.sizes || []).map((z) => z.size)].some((v) => (v || '').toLowerCase().includes(q))
   );
 
-  const statusDot = { idle: 'bg-zinc-400', checking: 'bg-zinc-400', new: 'bg-teal-700', exists: 'bg-red-700' }[styleState.status];
+  const statusDot = { idle: 'bg-zinc-400', checking: 'bg-zinc-400', new: 'bg-teal-700', exists: 'bg-zinc-500', duplicate: 'bg-red-700' }[styleState.status];
   const statusText = {
     idle: 'Enter a style no to check if it already exists.',
     checking: 'Checking…',
     new: 'New style. No record found, so this will be added.',
-    exists: `Style no already exists with ${styleState.count} color${styleState.count === 1 ? '' : 's'}. Use a new color name to add another.`,
+    exists: `Style no already has ${styleState.count} record${styleState.count === 1 ? '' : 's'}. You can add another one with a different model code or season.`,
+    duplicate: 'This style no + model code + season is already registered. Use a different model code or season.',
   }[styleState.status];
 
   return (
@@ -334,9 +378,11 @@ function RdStyleList({ user }) {
             <div className="flex shrink-0 items-start justify-between gap-3 border-b border-zinc-200 px-4 py-2.5">
               <div>
                 <h3 id="new-style-title" className="text-sm font-semibold text-zinc-900">
-                  {editing ? `Edit style ${editing.styleNo} (${editing.colorName})` : 'New development style'}
+                  {editing ? `Edit style ${editing.styleNo} / ${editing.modelCode} (${editing.colorName})` : 'New development style'}
                 </h3>
-                <p className="mt-0.5 text-xs text-zinc-500">Fields marked * are required.</p>
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  Fields marked * are required.{lockKey ? ' Style no, model code and season are locked because this style has a BOM or PO.' : ''}
+                </p>
               </div>
               <button
                 type="button"
@@ -390,7 +436,7 @@ function RdStyleList({ user }) {
                 </div>
                 <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/gif,image/webp" onChange={pickImage} className="hidden" />
                 <div>
-                  <p className="text-xs font-medium text-zinc-700">Development style image (for this color)</p>
+                  <p className="text-xs font-medium text-zinc-700">Development style image (for this model)</p>
                   <p className="text-[11px] text-zinc-500">JPG, PNG, GIF or WEBP, max 5MB</p>
                 </div>
               </div>
@@ -413,7 +459,7 @@ function RdStyleList({ user }) {
               {/* Season */}
               <div className="grid gap-3 md:grid-cols-3">
                 <Field label="Season type" required>
-                  <select value={form.seasonType} onChange={set('seasonType')} className={inputCls}>
+                  <select value={form.seasonType} onChange={set('seasonType')} disabled={lockKey} className={inputCls}>
                     <option value="">Select season</option>
                     {SEASON_TYPES.map((s) => (
                       <option key={s}>{s}</option>
@@ -421,7 +467,7 @@ function RdStyleList({ user }) {
                   </select>
                 </Field>
                 <Field label="Year" required>
-                  <select value={form.year} onChange={set('year')} className={inputCls}>
+                  <select value={form.year} onChange={set('year')} disabled={lockKey} className={inputCls}>
                     <option value="">Select year</option>
                     {YEARS.map((y) => (
                       <option key={y}>{y}</option>
@@ -467,7 +513,7 @@ function RdStyleList({ user }) {
               <div className="grid gap-3 md:grid-cols-2">
                 <Field label="Development style no" required hint="Type at least 2 characters to check whether the style already exists.">
                   <div className="relative">
-                    <input value={form.styleNo} onChange={set('styleNo')} placeholder="Enter development style no, e.g. 312531" className={`${inputCls} pr-9`} />
+                    <input value={form.styleNo} onChange={set('styleNo')} disabled={lockKey} placeholder="Enter development style no, e.g. 312531" className={`${inputCls} pr-9`} />
                     <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
                   </div>
                 </Field>
@@ -489,8 +535,8 @@ function RdStyleList({ user }) {
 
               {/* Model / color / type */}
               <div className="grid gap-3 md:grid-cols-3">
-                <Field label="Model / color code" required>
-                  <input value={form.modelCode} onChange={set('modelCode')} placeholder="Enter model code, e.g. 8573837" className={inputCls} />
+                <Field label="Model / color code" required hint="Style no + model code + season must be unique.">
+                  <input value={form.modelCode} onChange={set('modelCode')} disabled={lockKey} placeholder="Enter model code, e.g. 8573837" className={inputCls} />
                 </Field>
                 <Field label="Color name" required>
                   <input value={form.colorName} onChange={set('colorName')} placeholder="Enter color name, e.g. DKT-A01A-RED" className={inputCls} />
@@ -613,23 +659,23 @@ function RdStyleList({ user }) {
             <h3 className="text-sm font-semibold text-zinc-900">Development styles</h3>
             <div className="relative w-full sm:w-64">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search style, customer, color, size" className={`${inputCls} pl-9`} />
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search style, model, season, color, size" className={`${inputCls} pl-9`} />
             </div>
           </div>
 
           <div className="overflow-auto">
-            <table className="w-full min-w-[1800px] text-left text-[13px]">
+            <table className="w-full min-w-[1900px] text-left text-[13px]">
               <thead className={thead}>
                 <tr>
                   <th className={th}>Image</th>
                   <th className={th}>Style no</th>
+                  <th className={th}>Model code</th>
+                  <th className={th}>Season</th>
+                  <th className={th}>Color</th>
                   <th className={th}>Customer</th>
                   <th className={th}>Brand</th>
-                  <th className={th}>Season</th>
                   <th className={th}>Buyer developer</th>
                   <th className={th}>HKD developer</th>
-                  <th className={th}>Model code</th>
-                  <th className={th}>Color</th>
                   <th className={th}>Product type</th>
                   <th className={th}>Sample type</th>
                   <th className={th}>Description</th>
@@ -656,61 +702,85 @@ function RdStyleList({ user }) {
                     </td>
                   </tr>
                 ) : (
-                  filtered.map((s) => (
-                    <tr key={s.id} className="hover:bg-zinc-50">
-                      <td className={td}>
-                        {s.image ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={`${API_URL}${s.image}`} alt={`Style ${s.styleNo}`} className="h-10 w-10 rounded-md border border-zinc-300 object-cover" />
-                        ) : (
-                          <div className="flex h-10 w-10 items-center justify-center rounded-md border border-zinc-300 bg-zinc-100 text-zinc-400">
-                            <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                  filtered.map((s) => {
+                    const hasBom = s.bomRows !== null && s.bomRows !== undefined;
+                    const blocked = Boolean(deleteBlock(s));
+                    return (
+                      <tr key={s.id} className="hover:bg-zinc-50">
+                        <td className={td}>
+                          {s.image ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={`${API_URL}${s.image}`} alt={`Style ${s.styleNo}`} className="h-10 w-10 rounded-md border border-zinc-300 object-cover" />
+                          ) : (
+                            <div className="flex h-10 w-10 items-center justify-center rounded-md border border-zinc-300 bg-zinc-100 text-zinc-400">
+                              <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                            </div>
+                          )}
+                        </td>
+                        <td className={`${td} whitespace-nowrap font-semibold text-zinc-900`}>{s.styleNo}</td>
+                        <td className={`${td} whitespace-nowrap font-semibold`}>{s.modelCode}</td>
+                        <td className={`${td} whitespace-nowrap`}>{s.season}</td>
+                        <td className={td}>{s.colorName}</td>
+                        <td className={td}>{s.customer}</td>
+                        <td className={td}>{s.brandName}</td>
+                        <td className={td}>{s.buyerDeveloper}</td>
+                        <td className={td}>{s.hkdDeveloper}</td>
+                        <td className={td}>{s.productType}</td>
+                        <td className={td}>{s.sampleType}</td>
+                        <td className={`${td} min-w-[200px] max-w-[280px] whitespace-pre-wrap text-zinc-700`}>{s.description || '—'}</td>
+                        <td className={`${td} text-right font-semibold`}>{s.orderQty}</td>
+                        <td className={`${td} min-w-[180px]`}>
+                          <div className="flex flex-wrap gap-1">
+                            {(s.sizes || []).map((z, i) => (
+                              <span key={`${z.size}-${i}`} className="whitespace-nowrap rounded-md border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-700">
+                                {z.size} <span className="text-teal-800">×{z.qty}</span>
+                              </span>
+                            ))}
                           </div>
-                        )}
-                      </td>
-                      <td className={`${td} whitespace-nowrap font-semibold text-zinc-900`}>{s.styleNo}</td>
-                      <td className={td}>{s.customer}</td>
-                      <td className={td}>{s.brandName}</td>
-                      <td className={`${td} whitespace-nowrap`}>{s.season}</td>
-                      <td className={td}>{s.buyerDeveloper}</td>
-                      <td className={td}>{s.hkdDeveloper}</td>
-                      <td className={td}>{s.modelCode}</td>
-                      <td className={td}>{s.colorName}</td>
-                      <td className={td}>{s.productType}</td>
-                      <td className={td}>{s.sampleType}</td>
-                      <td className={`${td} min-w-[200px] max-w-[280px] whitespace-pre-wrap text-zinc-700`}>{s.description || '—'}</td>
-                      <td className={`${td} text-right font-semibold`}>{s.orderQty}</td>
-                      <td className={`${td} min-w-[180px]`}>
-                        <div className="flex flex-wrap gap-1">
-                          {(s.sizes || []).map((z, i) => (
-                            <span key={`${z.size}-${i}`} className="whitespace-nowrap rounded-md border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-700">
-                              {z.size} <span className="text-teal-800">×{z.qty}</span>
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                      <td className={`${td} whitespace-nowrap`}>{fmtDate(s.orderDate)}</td>
-                      <td className={`${td} whitespace-nowrap`}>{fmtDate(s.submissionDate)}</td>
-                      <td className={td}>{s.registeredBy?.username || '—'}</td>
-                      <td className={`${td} whitespace-nowrap`}>{fmtDate(s.createdAt)}</td>
-                      <td className={td}>
-                        {canEdit(s) ? (
-                          <button
-                            type="button"
-                            onClick={() => openEdit(s)}
-                            aria-label={`Edit style ${s.styleNo} ${s.colorName}`}
-                            className={`${btnSecondary} px-2.5 py-1.5`}
-                          >
-                            <span className="inline-flex items-center gap-1.5">
-                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
-                            </span>
-                          </button>
-                        ) : (
-                          <span className="text-zinc-400">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+                        </td>
+                        <td className={`${td} whitespace-nowrap`}>{fmtDate(s.orderDate)}</td>
+                        <td className={`${td} whitespace-nowrap`}>{fmtDate(s.submissionDate)}</td>
+                        <td className={td}>{s.registeredBy?.username || '—'}</td>
+                        <td className={`${td} whitespace-nowrap`}>{fmtDate(s.createdAt)}</td>
+                        <td className={td}>
+                          <div className="flex min-w-[230px] flex-wrap gap-1.5">
+                            {canEdit(s) ? (
+                              <button type="button" onClick={() => openEdit(s)} aria-label={`Edit style ${s.styleNo} ${s.modelCode}`} className={btnSmall}>
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
+                                </span>
+                              </button>
+                            ) : null}
+                            <Link href={bomHref(s)} className={btnSmall} aria-label={`Open BOM of style ${s.styleNo} ${s.modelCode}`}>
+                              BOM{hasBom ? ` (${s.bomRows})` : ''}
+                            </Link>
+                            {s.poCount > 0 ? (
+                              <Link href={poHref(s)} className={btnSmall} aria-label={`Open purchase orders of style ${s.styleNo} ${s.modelCode}`}>
+                                PO ({s.poCount})
+                              </Link>
+                            ) : (
+                              <span className="inline-block cursor-not-allowed whitespace-nowrap rounded-md border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-400" title="No purchase order for this style yet">
+                                PO (0)
+                              </span>
+                            )}
+                            {canEdit(s) ? (
+                              <button
+                                type="button"
+                                onClick={() => removeStyle(s)}
+                                aria-label={`Delete style ${s.styleNo} ${s.modelCode}`}
+                                title={blocked ? 'Has a BOM or PO. Click to see why it cannot be deleted.' : 'Delete this style'}
+                                className={`${btnSmallDanger} ${blocked ? 'opacity-50' : ''}`}
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Delete
+                                </span>
+                              </button>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

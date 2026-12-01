@@ -5,25 +5,28 @@
  *
  * Material Purchase Orders, created straight from the BOMs.
  * One PO = one buyer (customer) + one supplier, with material lines from any
- * number of styles / models of that buyer.
+ * number of styles / models / seasons of that buyer.
  *
  * The server never trusts quantities or material details from the browser:
  * every line is re-read from the BOM and checked against its Remaining Qty.
  *
  * Cancel rule: only the person who created the PO, or an admin. A cancelled PO
  * stops counting as "ordered", so its quantity becomes available again.
+ *
+ * Delete rule: same people. The whole PO (all lines, all styles) is removed.
+ * A style / BOM can only be deleted after every PO that names it is deleted.
  */
 
 const { Style, DevelopmentBom, PurchaseOrder } = require('../../models/model');
 const { HttpError, isAdmin } = require('../userControllers/userController');
-const { round3, keyOf, calcRequired, styleTotals, orderedByRow, ensureRowIds } = require('./requirements');
+const { round3, keyOf, calcRequired, styleTotals, orderedByRow } = require('./requirements');
 
 const EPS = 0.0005;
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 const toClient = ({ _id, ...rest }) => ({ id: String(_id), ...rest });
 
 /**
- * Every style+model of the buyer that has a BOM, with its material rows
+ * Every style + model + season of the buyer that has a BOM, with its material rows
  * (only rows of `supplier` when one is given) and Required / Ordered / Remaining.
  */
 async function loadGroups(customer, supplier) {
@@ -32,20 +35,12 @@ async function loadGroups(customer, supplier) {
 
   const styleNos = [...new Set([...totals.values()].map((g) => g.styleNo))];
   const found = await DevelopmentBom.find({ styleNo: { $in: styleNos } }).lean();
-  const boms = found.filter((b) => totals.has(keyOf(b.styleNo, b.modelCode)));
-
-  // Older BOMs: make sure every row has an id.
-  for (const b of boms) {
-    if (b.rows.some((r) => !r.rowId)) {
-      const doc = await ensureRowIds(await DevelopmentBom.findById(b._id));
-      b.rows = doc.toObject().rows;
-    }
-  }
+  const boms = found.filter((b) => totals.has(keyOf(b.styleNo, b.modelCode, b.season)));
 
   const ordered = await orderedByRow(boms.flatMap((b) => b.rows.map((r) => r.rowId)));
   const groups = [];
   for (const b of boms) {
-    const orderQty = totals.get(keyOf(b.styleNo, b.modelCode)).orderQty;
+    const orderQty = totals.get(keyOf(b.styleNo, b.modelCode, b.season)).orderQty;
     const items = b.rows
       .filter((r) => !supplier || same(r.supplier, supplier))
       .map((r) => {
@@ -72,9 +67,11 @@ async function loadGroups(customer, supplier) {
           remainingQty: round3(requiredQty - orderedQty),
         };
       });
-    if (items.length) groups.push({ styleNo: b.styleNo, modelCode: b.modelCode, orderQty, items });
+    if (items.length) groups.push({ styleNo: b.styleNo, modelCode: b.modelCode, season: b.season, orderQty, items });
   }
-  return groups.sort((a, b) => a.styleNo.localeCompare(b.styleNo) || a.modelCode.localeCompare(b.modelCode));
+  return groups.sort(
+    (a, b) => a.styleNo.localeCompare(b.styleNo) || a.modelCode.localeCompare(b.modelCode) || a.season.localeCompare(b.season)
+  );
 }
 
 async function nextPoNo() {
@@ -123,47 +120,9 @@ async function listMaterials(req, res, next) {
   }
 }
 
-/**
- * POs made before the BOM fields were stored on their lines have no consumption,
- * wastage, GMTS model, cuttable width or country of origin. Copy them from the
- * BOM once (lazy migration, same idea as ensureRowIds). The values come from the
- * BOM as it is now; every new PO stores its own snapshot at creation time.
- */
-async function backfillLines(pos) {
-  const missing = new Set();
-  pos.forEach((po) => po.lines.forEach((l) => { if (l.consumption == null) missing.add(l.rowId); }));
-  if (!missing.size) return;
-
-  const boms = await DevelopmentBom.find({ 'rows.rowId': { $in: [...missing] } }).lean();
-  const rowById = new Map();
-  boms.forEach((b) => b.rows.forEach((r) => rowById.set(r.rowId, r)));
-
-  const ops = [];
-  for (const po of pos) {
-    let changed = false;
-    po.lines.forEach((l) => {
-      if (l.consumption != null) return;
-      const r = rowById.get(l.rowId);
-      if (!r) return; // BOM row was deleted: nothing to copy
-      Object.assign(l, {
-        gmtsModel: r.gmtsModel || '',
-        cuttableWidth: r.cuttableWidth || '',
-        consumption: r.consumption || 0,
-        wastage: r.wastage || 0,
-        countryOrigin: r.countryOrigin || '',
-        supplier: l.supplier || r.supplier || po.supplier,
-      });
-      changed = true;
-    });
-    if (changed) ops.push({ updateOne: { filter: { _id: po._id }, update: { $set: { lines: po.lines } } } });
-  }
-  if (ops.length) await PurchaseOrder.bulkWrite(ops);
-}
-
 async function listPos(req, res, next) {
   try {
     const pos = await PurchaseOrder.find().sort({ createdAt: -1 }).lean();
-    await backfillLines(pos);
     res.json({ pos: pos.map(toClient) });
   } catch (error) {
     next(error);
@@ -207,6 +166,7 @@ async function createPo(req, res, next) {
       lines.push({
         styleNo: g.styleNo,
         modelCode: g.modelCode,
+        season: g.season,
         rowId,
         category: it.category,
         materialName: it.materialName,
@@ -252,15 +212,20 @@ async function createPo(req, res, next) {
   }
 }
 
+async function findOwnPo(req) {
+  const { id } = req.params;
+  if (!PurchaseOrder.base.isValidObjectId(id)) throw new HttpError(404, 'Purchase order not found.');
+  const po = await PurchaseOrder.findById(id);
+  if (!po) throw new HttpError(404, 'Purchase order not found.');
+  return po;
+}
+
+const isOwnerOrAdmin = (po, user) => String(po.registeredBy?.userId) === String(user._id) || isAdmin(user);
+
 async function cancelPo(req, res, next) {
   try {
-    const { id } = req.params;
-    if (!PurchaseOrder.base.isValidObjectId(id)) throw new HttpError(404, 'Purchase order not found.');
-    const po = await PurchaseOrder.findById(id);
-    if (!po) throw new HttpError(404, 'Purchase order not found.');
-
-    const isOwner = String(po.registeredBy?.userId) === String(req.currentUser._id);
-    if (!isOwner && !isAdmin(req.currentUser)) throw new HttpError(403, 'Only the person who created this PO or an admin can cancel it.');
+    const po = await findOwnPo(req);
+    if (!isOwnerOrAdmin(po, req.currentUser)) throw new HttpError(403, 'Only the person who created this PO or an admin can cancel it.');
     if (po.status === 'Cancelled') throw new HttpError(409, 'This PO is already cancelled.');
 
     po.status = 'Cancelled';
@@ -272,4 +237,17 @@ async function cancelPo(req, res, next) {
   }
 }
 
-module.exports = { listCustomers, listSuppliers, listMaterials, listPos, createPo, cancelPo };
+/** Deletes the whole PO (every line, every style). Its quantities become available again. */
+async function deletePo(req, res, next) {
+  try {
+    const po = await findOwnPo(req);
+    if (!isOwnerOrAdmin(po, req.currentUser)) throw new HttpError(403, 'Only the person who created this PO or an admin can delete it.');
+
+    await po.deleteOne();
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = { listCustomers, listSuppliers, listMaterials, listPos, createPo, cancelPo, deletePo };

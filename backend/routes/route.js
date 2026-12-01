@@ -26,15 +26,19 @@ router.patch('/users/:id', adminMiddleware, adminController.updateUser);
 router.delete('/users/:id', adminMiddleware, adminController.deleteUser);
 
 // ---- Development: R&D Style List (any signed-in user) ----
-// '/styles/check' must stay above any future '/styles/:id' route.
+// '/styles/check' must stay above any future '/styles/:id' GET route.
 router.get('/styles/check', authMiddleware, styleController.checkStyle);
 router.get('/styles', authMiddleware, styleController.listStyles);
 router.post('/styles', authMiddleware, styleController.uploadStyleImage, styleController.createStyle);
 router.patch('/styles/:id', authMiddleware, styleController.uploadStyleImage, styleController.updateStyle);
+// Delete: only when the style has no PO and no BOM (creator or admin).
+router.delete('/styles/:id', authMiddleware, styleController.deleteStyle);
 
-// ---- Development: BOM Registration (keyed by style no + model code; needs express.json()) ----
+// ---- Development: BOM Registration (keyed by style no + model code + season; needs express.json()) ----
 router.get('/bom', authMiddleware, bomController.getBom);
 router.put('/bom', authMiddleware, bomController.saveBom);
+// Delete: only when no PO uses the style (creator or admin). Query: styleNo, modelCode, season.
+router.delete('/bom', authMiddleware, bomController.deleteBom);
 
 // ---- Development: Material Purchase Orders (created from the BOMs; needs express.json()) ----
 // The fixed paths below ('/po/customers' etc.) must stay above any future '/po/:id' GET route.
@@ -44,5 +48,7 @@ router.get('/po/materials', authMiddleware, poController.listMaterials);
 router.get('/po', authMiddleware, poController.listPos);
 router.post('/po', authMiddleware, poController.createPo);
 router.patch('/po/:id/cancel', authMiddleware, poController.cancelPo);
+// Delete: removes the whole PO with all its lines (creator or admin).
+router.delete('/po/:id', authMiddleware, poController.deletePo);
 
 module.exports = router;

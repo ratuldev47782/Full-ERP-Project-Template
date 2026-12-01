@@ -1,10 +1,16 @@
 /**
  * backend/controllers/DevelopmentControllers/styleController.js
  *
- * R&D Style List: list, existence check, create and edit.
+ * R&D Style List: list, existence check, create, edit and delete.
  * Requires the x-user-id header (authMiddleware sets req.currentUser).
  *
- * Edit rule: only the person who registered the style, or an admin, may edit it.
+ * A style is identified by style no + model code + season (color is not unique).
+ *
+ * Edit rule:   only the person who registered the style, or an admin.
+ *              Style no, model code and season are locked once a BOM or PO exists.
+ * Delete rule: same people, and only when the style has NO purchase order and NO BOM.
+ *              Order of clean-up: delete the PO, then the BOM, then the style.
+ *              (Cancelled POs also block, because their lines still name the style.)
  */
 
 const fs = require('fs');
@@ -12,8 +18,9 @@ const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
 
-const { Style } = require('../../models/model');
+const { Style, DevelopmentBom, PurchaseOrder } = require('../../models/model');
 const { HttpError, isAdmin } = require('../userControllers/userController');
+const { norm, keyOf, fmtList, usageOf } = require('./requirements');
 
 const UPLOAD_DIR = path.join(__dirname, '../../uploads');
 const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif', 'image/webp': '.webp' };
@@ -81,28 +88,59 @@ function readFields(req) {
 }
 
 const mapSaveError = (error) => {
-  if (error.code === 11000) return new HttpError(409, 'This style no and color name already exist.');
+  if (error.code === 11000) return new HttpError(409, 'This style no, model code and season are already registered.');
   if (error.name === 'ValidationError') return new HttpError(400, Object.values(error.errors)[0].message);
   return error;
 };
 
+/** Every style, plus bomRows (null = no BOM) and poCount (all POs that name the style). */
 async function listStyles(req, res, next) {
   try {
-    const styles = await Style.find().sort({ createdAt: -1 }).lean();
-    res.json({ styles: styles.map(toClient) });
+    const [styles, boms, poGroups] = await Promise.all([
+      Style.find().sort({ createdAt: -1 }).lean(),
+      DevelopmentBom.aggregate([
+        { $project: { styleNo: 1, modelCode: 1, season: 1, n: { $size: { $ifNull: ['$rows', []] } } } },
+      ]),
+      PurchaseOrder.aggregate([
+        { $unwind: '$lines' },
+        {
+          $group: {
+            _id: { s: '$lines.styleNo', m: '$lines.modelCode', e: '$lines.season' },
+            pos: { $addToSet: '$_id' },
+          },
+        },
+      ]),
+    ]);
+
+    const bomRows = new Map(boms.map((b) => [keyOf(b.styleNo, b.modelCode, b.season), b.n]));
+    const poCount = new Map(poGroups.map((g) => [keyOf(g._id.s, g._id.m, g._id.e), g.pos.length]));
+
+    res.json({
+      styles: styles.map((s) => {
+        const k = keyOf(s.styleNo, s.modelCode, s.season);
+        return { ...toClient(s), bomRows: bomRows.has(k) ? bomRows.get(k) : null, poCount: poCount.get(k) || 0 };
+      }),
+    });
   } catch (error) {
     next(error);
   }
 }
 
+/**
+ * count     = how many records already use this style no
+ * duplicate = this exact style no + model code + season is already registered
+ */
 async function checkStyle(req, res, next) {
   try {
-    const styleNo = String(req.query.styleNo || '').trim().toUpperCase();
+    const styleNo = norm(req.query.styleNo);
+    const modelCode = norm(req.query.modelCode);
+    const season = norm(req.query.season);
     const excludeId = String(req.query.excludeId || '').trim();
-    const filter = { styleNo };
-    if (excludeId && Style.base.isValidObjectId(excludeId)) filter._id = { $ne: excludeId }; // editing: ignore itself
-    const count = styleNo ? await Style.countDocuments(filter) : 0;
-    res.json({ count });
+    const notSelf = excludeId && Style.base.isValidObjectId(excludeId) ? { _id: { $ne: excludeId } } : {}; // editing: ignore itself
+
+    const count = styleNo ? await Style.countDocuments({ styleNo, ...notSelf }) : 0;
+    const duplicate = styleNo && modelCode && season ? Boolean(await Style.exists({ styleNo, modelCode, season, ...notSelf })) : false;
+    res.json({ count, duplicate });
   } catch (error) {
     next(error);
   }
@@ -141,6 +179,19 @@ async function updateStyle(req, res, next) {
     }
 
     const { fields, removeImage } = readFields(req);
+
+    // The BOM and the POs point to style no + model code + season, so these three are frozen while they exist.
+    const keyChanged =
+      norm(fields.styleNo) !== norm(style.styleNo) ||
+      norm(fields.modelCode) !== norm(style.modelCode) ||
+      norm(fields.season) !== norm(style.season);
+    if (keyChanged) {
+      const use = await usageOf(style.styleNo, style.modelCode, style.season);
+      if (use.hasBom || use.poNos.length) {
+        throw new HttpError(409, 'Style no, model code and season cannot be changed because this style has a BOM or purchase order.');
+      }
+    }
+
     const oldImage = style.image;
 
     style.set(fields); // registeredBy and createdAt stay as they were
@@ -157,4 +208,39 @@ async function updateStyle(req, res, next) {
   }
 }
 
-module.exports = { uploadStyleImage, listStyles, checkStyle, createStyle, updateStyle };
+async function deleteStyle(req, res, next) {
+  try {
+    const { id } = req.params;
+    if (!Style.base.isValidObjectId(id)) throw new HttpError(404, 'Style not found.');
+
+    const style = await Style.findById(id);
+    if (!style) throw new HttpError(404, 'Style not found.');
+
+    const isOwner = String(style.registeredBy?.userId) === String(req.currentUser._id);
+    if (!isOwner && !isAdmin(req.currentUser)) {
+      throw new HttpError(403, 'Only the person who registered this style or an admin can delete it.');
+    }
+
+    // The server checks again, the browser check is only a convenience.
+    const use = await usageOf(style.styleNo, style.modelCode, style.season);
+    if (use.poNos.length) {
+      throw new HttpError(
+        409,
+        `Cannot delete: this style is on ${use.poNos.length} purchase order${use.poNos.length === 1 ? '' : 's'} (${fmtList(use.poNos)}). Delete the PO first, then the BOM, then the style.`
+      );
+    }
+    if (use.hasBom) {
+      throw new HttpError(409, `Cannot delete: this style has a BOM (${use.bomRows} rows). Delete the BOM first, then the style.`);
+    }
+
+    const image = style.image;
+    await style.deleteOne();
+    removeFile(image);
+
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = { uploadStyleImage, listStyles, checkStyle, createStyle, updateStyle, deleteStyle };

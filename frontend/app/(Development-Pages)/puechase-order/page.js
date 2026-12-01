@@ -2,7 +2,7 @@
 
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Plus, Save, Search, X } from 'lucide-react';
 import AppShell, { API_URL, isAdminUser } from '../../components/AppShell';
 
@@ -25,13 +25,16 @@ const fmtDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-') : '—';
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
 const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
-const groupKey = (g) => `${g.styleNo}|${g.modelCode}`;
+// A style record = style no + model code + season.
+const groupKey = (g) => `${g.styleNo}|${g.modelCode}|${g.season}`;
+const eq = (a, b) => String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
 
 /* ---------- every BOM field, shown the same way in the form and in expanded POs ---------- */
 // num: formatted as a quantity (null / undefined on older POs shows a dash).
 const MAT_COLS = [
   { key: 'styleNo', label: 'Style no', cls: 'whitespace-nowrap font-semibold' },
   { key: 'modelCode', label: 'Model no', cls: 'whitespace-nowrap' },
+  { key: 'season', label: 'Season', cls: 'whitespace-nowrap' },
   { key: 'category', label: 'Category', cls: 'whitespace-nowrap' },
   { key: 'gmtsModel', label: 'GMTS model' },
   { key: 'materialName', label: 'Material name', cls: 'min-w-[160px]' },
@@ -89,7 +92,7 @@ function buildIndex(pos) {
     add('Buyer', po.customer);
     add('Supplier', po.supplier);
     (po.lines || []).forEach((l) => {
-      parts.push(l.styleNo, l.modelCode, l.gmtsModel, l.materialName, l.materialModelCode, l.articleCode, l.materialColorName, l.category);
+      parts.push(l.styleNo, l.modelCode, l.season, l.gmtsModel, l.materialName, l.materialModelCode, l.articleCode, l.materialColorName, l.category);
       add('Style no', l.styleNo, l.modelCode);
       add('Model no', l.modelCode, l.styleNo); // model no is searchable and suggested
       add('Material', l.materialName);
@@ -110,6 +113,10 @@ function PurchaseOrders({ user }) {
   const [expanded, setExpanded] = useState({}); // poId -> true
   const [showCancelled, setShowCancelled] = useState(false); // cancelled POs are hidden unless ticked
 
+  // Coming from the R&D Style List: only POs of this style record, its rows highlighted.
+  const [styleFocus, setStyleFocus] = useState(null); // { styleNo, modelCode, season } | null
+  const focusApplied = useRef(false);
+
   // search
   const [query, setQuery] = useState('');
   const [suggestOpen, setSuggestOpen] = useState(false);
@@ -121,7 +128,7 @@ function PurchaseOrders({ user }) {
   const [customer, setCustomer] = useState('');
   const [suppliers, setSuppliers] = useState([]);
   const [supplier, setSupplier] = useState('');
-  const [groups, setGroups] = useState([]); // style + model groups with their material rows
+  const [groups, setGroups] = useState([]); // style + model + season groups with their material rows
   const [picked, setPicked] = useState({}); // groupKey -> true/false
   const [qtys, setQtys] = useState({}); // rowId -> order qty (string)
   const [matLoading, setMatLoading] = useState(false);
@@ -158,10 +165,41 @@ function PurchaseOrders({ user }) {
       .catch((err) => setMessage({ type: 'error', text: err.message }));
   }, [loadPos, call]);
 
+  // Read ?styleNo=&modelCode=&season= once. Cancelled POs are shown too, because they also keep the style from being deleted.
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    const styleNo = p.get('styleNo');
+    if (!styleNo) return;
+    setStyleFocus({ styleNo, modelCode: p.get('modelCode') || '', season: p.get('season') || '' });
+    setShowCancelled(true);
+  }, []);
+
+  const isFocusLine = useCallback(
+    (l) => Boolean(styleFocus) && eq(l.styleNo, styleFocus.styleNo) && (!styleFocus.modelCode || eq(l.modelCode, styleFocus.modelCode)) && (!styleFocus.season || eq(l.season, styleFocus.season)),
+    [styleFocus]
+  );
+
+  const clearFocus = () => {
+    setStyleFocus(null);
+    setExpanded({});
+    window.history.replaceState(null, '', window.location.pathname);
+  };
+
   /* ---------- search ---------- */
   const cancelledCount = useMemo(() => pos.filter((p) => p.status === 'Cancelled').length, [pos]);
   // Search and suggestions only use what is visible, so a hidden PO never shows up in them.
-  const visiblePos = useMemo(() => (showCancelled ? pos : pos.filter((p) => p.status !== 'Cancelled')), [pos, showCancelled]);
+  const visiblePos = useMemo(() => {
+    const list = showCancelled ? pos : pos.filter((p) => p.status !== 'Cancelled');
+    return styleFocus ? list.filter((p) => p.lines.some(isFocusLine)) : list;
+  }, [pos, showCancelled, styleFocus, isFocusLine]);
+
+  // Open every PO of the style and scroll to its first highlighted row (once).
+  useEffect(() => {
+    if (!styleFocus || loading || focusApplied.current) return;
+    focusApplied.current = true;
+    setExpanded(Object.fromEntries(pos.filter((p) => p.lines.some(isFocusLine)).map((p) => [p.id, true])));
+    setTimeout(() => document.querySelector('[data-hl="true"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 200);
+  }, [styleFocus, loading, pos, isFocusLine]);
 
   const index = useMemo(() => buildIndex(visiblePos), [visiblePos]);
 
@@ -285,7 +323,7 @@ function PurchaseOrders({ user }) {
   const setAllPicked = (value) => setPicked(Object.fromEntries(groups.map((g) => [groupKey(g), value])));
 
   const lines = useMemo(
-    () => groups.filter((g) => picked[groupKey(g)]).flatMap((g) => g.items.map((it) => ({ g, it, row: { ...it, styleNo: g.styleNo, modelCode: g.modelCode } }))),
+    () => groups.filter((g) => picked[groupKey(g)]).flatMap((g) => g.items.map((it) => ({ g, it, row: { ...it, styleNo: g.styleNo, modelCode: g.modelCode, season: g.season } }))),
     [groups, picked]
   );
 
@@ -332,13 +370,38 @@ function PurchaseOrders({ user }) {
     }
   };
 
-  /* ---------- cancel ---------- */
-  const canCancel = (po) => po.status === 'Active' && (isAdminUser(user) || String(po.registeredBy?.userId) === String(user?.id));
+  /* ---------- cancel / delete ---------- */
+  const canManage = (po) => isAdminUser(user) || String(po.registeredBy?.userId) === String(user?.id);
+  const canCancel = (po) => po.status === 'Active' && canManage(po);
+
   const cancelPo = async (po) => {
     if (!window.confirm(`Cancel ${po.poNo}? Its quantities will become available to order again.`)) return;
     try {
       await call(`/po/${po.id}/cancel`, { method: 'PATCH' });
       setMessage({ type: 'ok', text: `${po.poNo} cancelled.` });
+      loadPos();
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    }
+  };
+
+  // Deletes the whole PO, including the lines of other styles. Needed before a style or its BOM can be deleted.
+  const deletePo = async (po) => {
+    const styleCount = new Set(po.lines.map((l) => `${l.styleNo}|${l.modelCode}|${l.season}`)).size;
+    const text =
+      `Delete ${po.poNo} permanently?\n\n` +
+      `${po.lines.length} material line${po.lines.length === 1 ? '' : 's'} from ${styleCount} style${styleCount === 1 ? '' : 's'} will be removed.` +
+      (styleCount > 1 ? ' This includes the materials of the other styles in this PO.' : '') +
+      '\n\nThis cannot be undone.';
+    if (!window.confirm(text)) return;
+    try {
+      await call(`/po/${po.id}`, { method: 'DELETE' });
+      setExpanded((m) => {
+        const next = { ...m };
+        delete next[po.id];
+        return next;
+      });
+      setMessage({ type: 'ok', text: `${po.poNo} deleted.` });
       loadPos();
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
@@ -381,13 +444,26 @@ function PurchaseOrders({ user }) {
 
       {banner}
 
+      {/* Style filter, set by the PO button of the R&D Style List */}
+      {styleFocus ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-teal-700/30 bg-teal-50 px-4 py-2.5 text-sm text-zinc-800">
+          <p>
+            Showing purchase orders of style <span className="font-semibold">{styleFocus.styleNo}</span>
+            {styleFocus.modelCode ? <> / model <span className="font-semibold">{styleFocus.modelCode}</span></> : null}
+            {styleFocus.season ? <> / <span className="font-semibold">{styleFocus.season}</span></> : null}
+            . Highlighted rows are this style&rsquo;s materials; other rows belong to other styles in the same PO.
+          </p>
+          <button type="button" onClick={clearFocus} className={btnSmall}>Show all purchase orders</button>
+        </div>
+      ) : null}
+
       {/* ---------- New PO ---------- */}
       {showForm ? (
         <form onSubmit={submit} className="mb-6 rounded-md border border-zinc-300 bg-white" noValidate>
           <div className="flex items-start justify-between gap-3 border-b border-zinc-200 px-4 py-2.5">
             <div>
               <h3 className="text-sm font-semibold text-zinc-900">New purchase order</h3>
-              <p className="mt-0.5 text-xs text-zinc-500">One PO is for one buyer and one supplier. Materials can come from many styles and models.</p>
+              <p className="mt-0.5 text-xs text-zinc-500">One PO is for one buyer and one supplier. Materials can come from many styles, models and seasons.</p>
             </div>
             <button type="button" onClick={() => setShowForm(false)} disabled={saving} aria-label="Close form" className={`rounded-md p-1.5 text-zinc-500 hover:bg-zinc-50 disabled:opacity-60 ${focus}`}>
               <X className="h-4 w-4" aria-hidden="true" />
@@ -438,7 +514,7 @@ function PurchaseOrders({ user }) {
 
             {groups.length > 0 ? (
               <>
-                {/* Styles / models */}
+                {/* Styles / models / seasons */}
                 <div className="rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2">
                   <div className="mb-1.5 flex items-center justify-between gap-3">
                     <p className="text-xs font-medium text-zinc-700">
@@ -457,6 +533,7 @@ function PurchaseOrders({ user }) {
                           <input type="checkbox" checked={Boolean(picked[k])} onChange={(e) => setPicked((p) => ({ ...p, [k]: e.target.checked }))} className="accent-teal-800" />
                           <span className="font-semibold">{g.styleNo}</span>
                           <span>/ {g.modelCode}</span>
+                          <span>{g.season}</span>
                           <span className="tabular-nums text-zinc-500">{fmtQty(g.orderQty)} pcs</span>
                         </label>
                       );
@@ -466,7 +543,7 @@ function PurchaseOrders({ user }) {
 
                 {/* Materials: every BOM field */}
                 <div className="overflow-auto rounded-md border border-zinc-300">
-                  <table className="w-full min-w-[2600px] text-left text-[13px]">
+                  <table className="w-full min-w-[2700px] text-left text-[13px]">
                     <thead className={thead}>
                       <tr>
                         <MatHead />
@@ -644,9 +721,11 @@ function PurchaseOrders({ user }) {
               ) : visiblePos.length === 0 ? (
                 <tr>
                   <td colSpan={listColSpan} className="px-4 py-12 text-center text-sm text-zinc-500">
-                    {pos.length === 0
-                      ? 'No purchase orders yet. Select New purchase order to create the first one.'
-                      : 'No active purchase orders. Tick Show cancelled to see the cancelled ones.'}
+                    {styleFocus
+                      ? 'No purchase orders for this style.'
+                      : pos.length === 0
+                        ? 'No purchase orders yet. Select New purchase order to create the first one.'
+                        : 'No active purchase orders. Tick Show cancelled to see the cancelled ones.'}
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
@@ -654,6 +733,7 @@ function PurchaseOrders({ user }) {
               ) : (
                 filtered.map((po) => {
                   const open = Boolean(expanded[po.id]);
+                  const hlCount = styleFocus ? po.lines.filter(isFocusLine).length : 0;
                   return (
                     <Fragment key={po.id}>
                       <tr className={`hover:bg-zinc-50 ${po.status === 'Cancelled' ? 'text-zinc-400' : ''}`}>
@@ -667,15 +747,23 @@ function PurchaseOrders({ user }) {
                         <td className={td}>{po.supplier}</td>
                         <td className={`${td} whitespace-nowrap`}>{fmtDate(po.orderDate)}</td>
                         <td className={`${td} whitespace-nowrap`}>{fmtDate(po.deliveryDate)}</td>
-                        <td className={`${td} text-right`}>{po.lines.length}</td>
+                        <td className={`${td} text-right`}>
+                          {po.lines.length}
+                          {styleFocus ? <span className="block text-[11px] font-normal text-teal-800">{hlCount} of this style</span> : null}
+                        </td>
                         <td className={td}>
                           <span className={`rounded-md border px-1.5 py-0.5 text-xs ${po.status === 'Active' ? 'border-teal-700 text-teal-800' : 'border-zinc-300 text-zinc-500'}`}>{po.status}</span>
                         </td>
                         <td className={td}>{po.registeredBy?.username || '—'}</td>
                         <td className={`${td} whitespace-nowrap`}>{fmtDate(po.createdAt)}</td>
                         <td className={td}>
-                          {canCancel(po) ? (
-                            <button type="button" onClick={() => cancelPo(po)} className={btnDanger}>Cancel PO</button>
+                          {canManage(po) ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {canCancel(po) ? (
+                                <button type="button" onClick={() => cancelPo(po)} className={btnDanger}>Cancel PO</button>
+                              ) : null}
+                              <button type="button" onClick={() => deletePo(po)} className={btnDanger} aria-label={`Delete ${po.poNo}`}>Delete</button>
+                            </div>
                           ) : (
                             <span className="text-zinc-400">—</span>
                           )}
@@ -686,7 +774,7 @@ function PurchaseOrders({ user }) {
                           <td colSpan={listColSpan} className="bg-zinc-50 px-4 py-3">
                             {po.remarks ? <p className="mb-2 text-xs text-zinc-600">Remarks: {po.remarks}</p> : null}
                             <div className="overflow-auto rounded-md border border-zinc-300 bg-white">
-                              <table className="w-full min-w-[2400px] text-left text-xs">
+                              <table className="w-full min-w-[2500px] text-left text-xs">
                                 <thead className="border-b border-zinc-300 bg-zinc-50 text-zinc-500">
                                   <tr>
                                     <MatHead />
@@ -695,13 +783,16 @@ function PurchaseOrders({ user }) {
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
-                                  {po.lines.map((l) => (
-                                    <tr key={l.rowId}>
-                                      <MatCells row={{ ...l, supplier: l.supplier || po.supplier }} />
-                                      <td className={`${td} text-right`}>{fmtQty(l.requiredQty)}</td>
-                                      <td className={`${td} text-right font-semibold`}>{fmtQty(l.qty)}</td>
-                                    </tr>
-                                  ))}
+                                  {po.lines.map((l) => {
+                                    const hl = isFocusLine(l);
+                                    return (
+                                      <tr key={l.rowId} data-hl={hl ? 'true' : undefined} className={hl ? 'bg-teal-50' : ''}>
+                                        <MatCells row={{ ...l, supplier: l.supplier || po.supplier }} />
+                                        <td className={`${td} text-right`}>{fmtQty(l.requiredQty)}</td>
+                                        <td className={`${td} text-right font-semibold`}>{fmtQty(l.qty)}</td>
+                                      </tr>
+                                    );
+                                  })}
                                 </tbody>
                               </table>
                             </div>

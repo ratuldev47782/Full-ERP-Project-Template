@@ -2,7 +2,7 @@
 
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Loader2, Plus, Save, Search, Trash2 } from 'lucide-react';
 import AppShell, { API_URL, isAdminUser } from '../../components/AppShell';
 
@@ -10,6 +10,7 @@ const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const inputCls = 'w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/25 disabled:bg-zinc-50';
 const btn = `rounded-md border px-3 py-1 text-xs font-medium disabled:opacity-60 ${focus}`;
 const btnSecondary = `${btn} border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50`;
+const btnDanger = `${btn} border-red-300 bg-white text-red-700 hover:bg-red-50`;
 const btnPrimary = `${btn} border-teal-800 bg-teal-800 text-white hover:bg-teal-900`;
 const th = 'border border-zinc-300 bg-zinc-100 px-1.5 py-0.5 text-center text-[10px] font-medium text-zinc-600';
 const td = 'border border-zinc-300 p-0';
@@ -44,7 +45,6 @@ const SL_W = 36;
 const CALC_W = 96;
 const ACTION_W = 32;
 
-const norm = (v) => String(v || '').trim().toUpperCase();
 const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
 
@@ -53,8 +53,11 @@ const emptyRow = (category) => ({ category, ...Object.fromEntries(COLS.map((c) =
 const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-') : '—');
 
+// A BOM belongs to one style record: style no + model code + season.
+const bomQuery = (s) => `styleNo=${encodeURIComponent(s.styleNo)}&modelCode=${encodeURIComponent(s.modelCode)}&season=${encodeURIComponent(s.season)}`;
+
 // Info card content: four groups of label / value rows.
-const infoGroups = (s, groupQty) => [
+const infoGroups = (s) => [
   {
     title: 'Style',
     rows: [
@@ -85,14 +88,11 @@ const infoGroups = (s, groupQty) => [
   },
   {
     title: 'Quantity',
-    rows: [
-      ['This color', `${fmtQty(s.orderQty)} pcs`],
-      ['All colors of this model', `${fmtQty(groupQty)} pcs`],
-    ],
+    rows: [['Sample qty', `${fmtQty(s.orderQty)} pcs`]],
   },
 ];
 
-function InfoCard({ style: s, groupQty }) {
+function InfoCard({ style: s }) {
   return (
     <section className="mb-2 overflow-hidden rounded-md border border-zinc-300 bg-white">
       {/* Identity */}
@@ -108,6 +108,7 @@ function InfoCard({ style: s, groupQty }) {
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h3 className="text-2xl font-semibold tabular-nums text-zinc-900">{s.styleNo}</h3>
+            <span className="rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-xs font-medium tabular-nums text-zinc-700">Model {s.modelCode}</span>
             <span className="rounded-md border border-teal-700 bg-white px-2 py-0.5 text-xs font-medium text-teal-800">{s.colorName}</span>
           </div>
           <p className="mt-1 text-sm text-zinc-700">
@@ -121,14 +122,14 @@ function InfoCard({ style: s, groupQty }) {
         </div>
         <div className="shrink-0 rounded-md border border-teal-700/30 bg-teal-50 px-4 py-2 text-right">
           <p className="text-xs text-teal-800">BOM quantity basis</p>
-          <p className="text-2xl font-semibold tabular-nums text-teal-900">{fmtQty(groupQty)}</p>
-          <p className="text-xs text-zinc-500">pcs, all colors</p>
+          <p className="text-2xl font-semibold tabular-nums text-teal-900">{fmtQty(s.orderQty)}</p>
+          <p className="text-xs text-zinc-500">pcs, this style record</p>
         </div>
       </div>
 
       {/* Details */}
       <div className="grid divide-zinc-200 md:grid-cols-2 md:divide-x xl:grid-cols-4">
-        {infoGroups(s, groupQty).map((group) => (
+        {infoGroups(s).map((group) => (
           <div key={group.title} className="px-3 py-2">
             <h4 className="mb-1 text-xs font-semibold text-teal-800">{group.title}</h4>
             <dl className="divide-y divide-zinc-100">
@@ -165,24 +166,23 @@ function BomRegistration({ user }) {
   const [rows, setRows] = useState([]); // flat list, each row carries its category
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [message, setMessage] = useState(null);
   const [bomDoc, setBomDoc] = useState(null);
   const [bomLoading, setBomLoading] = useState(false);
+  const autoOpened = useRef(false);
 
   const selected = useMemo(() => styles.find((s) => s.id === selectedId) || null, [styles, selectedId]);
+  const isCreatorOrAdmin = Boolean(bomDoc) && (isAdminUser(user) || String(bomDoc.registeredBy?.userId) === String(user?.id));
   // New BOM: anyone signed in. Existing BOM: its creator or an admin.
-  const canEdit = Boolean(selected) && !bomLoading && (!bomDoc || isAdminUser(user) || String(bomDoc.registeredBy?.userId) === String(user?.id));
+  const canEdit = Boolean(selected) && !bomLoading && (!bomDoc || isCreatorOrAdmin);
+  const canDelete = Boolean(selected) && !bomLoading && isCreatorOrAdmin;
 
-  // One BOM is shared by every color of the same style no + model code, so the
-  // quantity used for Required Qty is the total of all those style records.
-  const groupQty = useMemo(() => {
-    if (!selected) return 0;
-    return styles
-      .filter((s) => norm(s.styleNo) === norm(selected.styleNo) && norm(s.modelCode) === norm(selected.modelCode))
-      .reduce((n, s) => n + (Number(s.orderQty) || 0), 0);
-  }, [styles, selected]);
+  // One BOM belongs to one style record (style no + model code + season),
+  // so the quantity used for Required Qty is that record's own sample qty.
+  const groupQty = selected ? Number(selected.orderQty) || 0 : 0;
 
-  // Required Qty = Consumption x total qty x (1 + Wastage % / 100). Updates while typing.
+  // Required Qty = Consumption x sample qty x (1 + Wastage % / 100). Updates while typing.
   const requiredOf = (row) => round3((Number(row.consumption) || 0) * groupQty * (1 + (Number(row.wastage) || 0) / 100));
 
   // Every category table has the same fixed width, so one scrollbar moves all of them together.
@@ -227,7 +227,7 @@ function BomRegistration({ user }) {
     setQuery('');
     setBomLoading(true);
     try {
-      const res = await fetch(`${API}/bom?styleNo=${encodeURIComponent(s.styleNo)}&modelCode=${encodeURIComponent(s.modelCode)}`, { headers: authHeaders(user) });
+      const res = await fetch(`${API}/bom?${bomQuery(s)}`, { headers: authHeaders(user) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not load the BOM.');
       setBomDoc(data.bom);
@@ -238,6 +238,16 @@ function BomRegistration({ user }) {
       setBomLoading(false);
     }
   };
+
+  // Coming from the R&D Style List (?style=<id>): open that style's BOM automatically.
+  useEffect(() => {
+    if (autoOpened.current || loading || styles.length === 0) return;
+    autoOpened.current = true;
+    const id = new URLSearchParams(window.location.search).get('style');
+    const s = id ? styles.find((x) => x.id === id) : null;
+    if (s) choose(s);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, styles]);
 
   /* ---------- rows ---------- */
   const edit = (fn) => {
@@ -322,18 +332,39 @@ function BomRegistration({ user }) {
       const res = await fetch(`${API}/bom`, {
         method: 'PUT',
         headers: { ...authHeaders(user), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ styleNo: selected.styleNo, modelCode: selected.modelCode, rows: sorted }),
+        body: JSON.stringify({ styleNo: selected.styleNo, modelCode: selected.modelCode, season: selected.season, rows: sorted }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not save the BOM.');
       setBomDoc(data.bom);
       loadRows(data.bom);
       setDirty(false);
-      setMessage({ type: 'ok', text: `BOM saved for style ${data.bom.styleNo} / model ${data.bom.modelCode}.` });
+      setMessage({ type: 'ok', text: `BOM saved for style ${data.bom.styleNo} / model ${data.bom.modelCode} / ${data.bom.season}.` });
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
     } finally {
       setSaving(false);
+    }
+  };
+
+  /* ---------- delete the whole BOM ---------- */
+  const removeBom = async () => {
+    if (!window.confirm(`Delete the whole BOM of style ${selected.styleNo} / ${selected.modelCode} (${selected.season})?\n\nAll its rows will be removed. This cannot be undone.`)) return;
+    setDeleting(true);
+    setMessage(null);
+    try {
+      const res = await fetch(`${API}/bom?${bomQuery(selected)}`, { method: 'DELETE', headers: authHeaders(user) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Could not delete the BOM.');
+      setBomDoc(null);
+      setRows([]);
+      setDirty(false);
+      setMessage({ type: 'ok', text: `BOM of style ${selected.styleNo} / ${selected.modelCode} (${selected.season}) deleted. You can delete the style now from the R&D Style List.` });
+    } catch (err) {
+      window.alert(err.message); // e.g. the style is still on a purchase order
+      setMessage({ type: 'error', text: err.message });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -349,7 +380,7 @@ function BomRegistration({ user }) {
           onChange={(e) => setQuery(e.target.value)}
           disabled={loading}
           aria-label="Search development style"
-          placeholder={loading ? 'Loading styles…' : 'Search style no, color, customer, brand, model code'}
+          placeholder={loading ? 'Loading styles…' : 'Search style no, model code, season, color, customer, brand'}
           className={`${inputCls} pl-8`}
         />
         {q ? (
@@ -360,8 +391,10 @@ function BomRegistration({ user }) {
               results.map((s) => (
                 <li key={s.id}>
                   <button type="button" onClick={() => choose(s)} className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs hover:bg-zinc-50 ${focus}`}>
-                    <span className="font-semibold">{s.styleNo} <span className="font-normal text-zinc-600">· {s.colorName}</span></span>
-                    <span className="truncate text-zinc-500">{s.customer} · {s.season}</span>
+                    <span className="font-semibold">
+                      {s.styleNo} <span className="font-normal text-zinc-600">/ {s.modelCode} · {s.season} · {s.colorName}</span>
+                    </span>
+                    <span className="truncate text-zinc-500">{s.customer}</span>
                   </button>
                 </li>
               ))
@@ -382,26 +415,38 @@ function BomRegistration({ user }) {
         </div>
       ) : (
         <>
-          <InfoCard style={selected} groupQty={groupQty} />
+          <InfoCard style={selected} />
 
           {/* Toolbar */}
           <div className="sticky top-0 z-20 mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-300 bg-white px-3 py-1">
             <p className="text-xs text-zinc-500">
-              <span className="font-semibold text-zinc-900">BOM</span> · style {selected.styleNo} + model {selected.modelCode} · <span className="tabular-nums">{rows.length}</span> rows
+              <span className="font-semibold text-zinc-900">BOM</span> · style {selected.styleNo} + model {selected.modelCode} + {selected.season} · <span className="tabular-nums">{rows.length}</span> rows
               {bomDoc?.registeredBy?.username ? ` · by ${bomDoc.registeredBy.username}` : ''}
               {dirty ? ' · unsaved changes' : ''}
               {!canEdit && !bomLoading ? ' · view only' : ''}
               {canEdit ? ' · Enter/↑↓ move, paste from Excel works' : ''}
             </p>
-            {canEdit ? (
+            {canEdit || canDelete ? (
               <div className="flex gap-2">
-                <button type="button" onClick={revert} disabled={!dirty || saving} className={btnSecondary}>Revert</button>
-                <button type="button" onClick={save} disabled={!dirty || saving} className={btnPrimary}>
-                  <span className="inline-flex items-center gap-1.5">
-                    {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Save className="h-3.5 w-3.5" aria-hidden="true" />}
-                    {saving ? 'Saving…' : 'Save BOM'}
-                  </span>
-                </button>
+                {canDelete ? (
+                  <button type="button" onClick={removeBom} disabled={saving || deleting} className={btnDanger}>
+                    <span className="inline-flex items-center gap-1.5">
+                      {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}
+                      {deleting ? 'Deleting…' : 'Delete BOM'}
+                    </span>
+                  </button>
+                ) : null}
+                {canEdit ? (
+                  <>
+                    <button type="button" onClick={revert} disabled={!dirty || saving} className={btnSecondary}>Revert</button>
+                    <button type="button" onClick={save} disabled={!dirty || saving} className={btnPrimary}>
+                      <span className="inline-flex items-center gap-1.5">
+                        {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Save className="h-3.5 w-3.5" aria-hidden="true" />}
+                        {saving ? 'Saving…' : 'Save BOM'}
+                      </span>
+                    </button>
+                  </>
+                ) : null}
               </div>
             ) : null}
           </div>

@@ -75,13 +75,15 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * -------------------------------
  * _id             ObjectId (sent to the browser as `id`)
  * customer, brandName, buyerDeveloper, hkdDeveloper
- * season          combined label, e.g. "FW 2027"
+ * season          combined label, e.g. "FW 2027" (stored upper-case)
  * seasonType      e.g. "FW"
  * year            e.g. "2027"
  * registeredBy    embedded { userId, username }, set by the server
  * styleNo         development style no, stored upper-case
  * description     style / product description
- * modelCode, colorName, productType, sampleType
+ * modelCode       stored upper-case
+ * colorName       free text, NOT unique (123 / 345 = red, 123 / 456 = green)
+ * productType, sampleType
  * orderDate, submissionDate
  * orderQty        sample order quantity
  * sizes           embedded array of { size, qty } (size breakdown)
@@ -89,13 +91,17 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * createdAt       creation timestamp
  *
  * Mongo collection name: 'r&d-Styles' (model name: Style).
- * One style no may have several colors, so uniqueness is on styleNo + colorName.
+ * A style is identified by styleNo + modelCode + season. The same style no and
+ * model code can be registered again in a different season.
+ * Delete rule: a style can only be deleted when it has no PO and no BOM
+ * (delete the PO first, then the BOM, then the style).
  *
  * 3) DevelopmentBOM  (Development BOM Registration)
  * -------------------------------------------------
  * _id             ObjectId (sent to the browser as `id`)
  * styleNo         development style no, stored upper-case
- * modelCode       model / color code, stored upper-case
+ * modelCode       model code, stored upper-case
+ * season          season label, stored upper-case
  * registeredBy    embedded { userId, username } of the person who created the BOM
  * rows            embedded array of BOM rows (rowId, category, gmtsModel,
  *                 materialName, materialModelCode, materialDescription,
@@ -107,10 +113,8 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * createdAt, updatedAt
  *
  * Mongo collection name: 'DevelopmentBOM' (model name: DevelopmentBom).
- * Why a separate collection: one BOM is shared by every style record with the
- * same style no + model code, so it cannot live inside one style document.
- * The key is styleNo + modelCode and NOT the color name, because people write
- * the color differently (noir / black). Rows are embedded: no $lookup needed.
+ * One BOM per style record: key = styleNo + modelCode + season.
+ * Rows are embedded: no $lookup needed.
  *
  * 4) PurchaseOrders  (Material Purchase Orders)
  * ---------------------------------------------
@@ -120,16 +124,18 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * status          'Active' | 'Cancelled' (cancelled POs do not count as ordered)
  * orderDate, deliveryDate, remarks, cancelledAt
  * registeredBy    embedded { userId, username }, set by the server
- * lines           embedded array: { styleNo, modelCode, rowId, category,
+ * lines           embedded array: { styleNo, modelCode, season, rowId, category,
  *                 materialName, materialModelCode, materialDescription,
- *                 articleCode, materialColorName, size, unit,
+ *                 articleCode, materialColorName, gmtsModel, cuttableWidth,
+ *                 consumption, wastage, supplier, countryOrigin, size, unit,
  *                 requiredQty (snapshot), qty }
  * createdAt
  *
  * Mongo collection name: 'PurchaseOrders' (model name: PurchaseOrder).
- * Why a separate collection: one PO spans many styles / models, so it cannot
- * live inside one BOM or style document. Lines are embedded: no $lookup needed.
+ * One PO spans many styles / models, so it cannot live inside one BOM or style
+ * document. Lines are embedded: no $lookup needed.
  * "Ordered qty" is never stored; it is summed from the lines of Active POs.
+ * Cancelled POs still block deleting a style / BOM until the PO is deleted.
  */
 
 const { Schema, model, models } = require('mongoose');
@@ -192,7 +198,7 @@ const styleSchema = new Schema(
   {
     customer: { type: String, required: true, trim: true, maxlength: 80 },
     brandName: { type: String, required: true, trim: true, maxlength: 80 },
-    season: { type: String, required: true, trim: true, maxlength: 60 },
+    season: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     seasonType: { type: String, required: true, trim: true, maxlength: 40 },
     year: { type: String, required: true, trim: true, maxlength: 4 },
     buyerDeveloper: { type: String, required: true, trim: true, maxlength: 80 },
@@ -200,7 +206,7 @@ const styleSchema = new Schema(
     registeredBy: { type: registeredBySchema, required: true },
     styleNo: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     description: { type: String, trim: true, default: '', maxlength: 500 },
-    modelCode: { type: String, required: true, trim: true, maxlength: 60 },
+    modelCode: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     colorName: { type: String, required: true, trim: true, maxlength: 80 },
     productType: { type: String, required: true, trim: true, maxlength: 60 },
     sampleType: { type: String, required: true, trim: true, maxlength: 60 },
@@ -221,8 +227,8 @@ const styleSchema = new Schema(
   }
 );
 
-// One style no can have many colors, but each color only once.
-styleSchema.index({ styleNo: 1, colorName: 1 }, { unique: true });
+// Color is NOT part of the key. Same style no + model code is allowed again in another season.
+styleSchema.index({ styleNo: 1, modelCode: 1, season: 1 }, { unique: true });
 
 /* ------------------------------------------------------------------ */
 /* DevelopmentBOM                                                     */
@@ -254,6 +260,7 @@ const developmentBomSchema = new Schema(
   {
     styleNo: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     modelCode: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    season: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     registeredBy: { type: registeredBySchema, required: true },
     rows: { type: [bomRowSchema], default: [] },
   },
@@ -265,8 +272,8 @@ const developmentBomSchema = new Schema(
   }
 );
 
-// One BOM per style no + model code. Color name is NOT part of the key.
-developmentBomSchema.index({ styleNo: 1, modelCode: 1 }, { unique: true });
+// One BOM per style record: style no + model code + season.
+developmentBomSchema.index({ styleNo: 1, modelCode: 1, season: 1 }, { unique: true });
 
 /* ------------------------------------------------------------------ */
 /* PurchaseOrders                                                     */
@@ -276,6 +283,7 @@ const poLineSchema = new Schema(
   {
     styleNo: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     modelCode: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    season: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     rowId: { type: String, required: true, trim: true },
     category: { type: String, required: true, trim: true, maxlength: 40 },
     materialName: { type: String, required: true, trim: true, maxlength: 120 },
@@ -283,6 +291,12 @@ const poLineSchema = new Schema(
     materialDescription: { type: String, trim: true, default: '', maxlength: 300 },
     articleCode: { type: String, trim: true, default: '', maxlength: 80 },
     materialColorName: { type: String, trim: true, default: '', maxlength: 80 },
+    gmtsModel: { type: String, trim: true, default: '', maxlength: 80 },
+    cuttableWidth: { type: String, trim: true, default: '', maxlength: 40 },
+    consumption: { type: Number, default: 0 }, // snapshot, per piece
+    wastage: { type: Number, default: 0 }, // snapshot, %
+    supplier: { type: String, trim: true, default: '', maxlength: 120 },
+    countryOrigin: { type: String, trim: true, default: '', maxlength: 60 },
     size: { type: String, trim: true, default: '', maxlength: 60 },
     unit: { type: String, required: true, trim: true, maxlength: 20 },
     requiredQty: { type: Number, default: 0 }, // snapshot of the BOM requirement when the PO was made
@@ -315,8 +329,9 @@ const purchaseOrderSchema = new Schema(
   }
 );
 
-// Makes "ordered qty per BOM row" fast.
+// Makes "ordered qty per BOM row" and "which POs use this style" fast.
 purchaseOrderSchema.index({ 'lines.rowId': 1 });
+purchaseOrderSchema.index({ 'lines.styleNo': 1, 'lines.modelCode': 1, 'lines.season': 1 });
 
 module.exports = {
   User: models.User || model('User', userSchema),

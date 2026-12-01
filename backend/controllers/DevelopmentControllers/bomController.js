@@ -1,22 +1,25 @@
 /**
  * backend/controllers/DevelopmentControllers/bomController.js
  *
- * Development BOM Registration: load and save the BOM of a style.
- * A BOM is identified by style no + model code (NOT the color name).
+ * Development BOM Registration: load, save and delete the BOM of a style.
+ * A BOM is identified by style no + model code + season (NOT the color name).
  * Requires the x-user-id header (authMiddleware sets req.currentUser).
  *
  * Edit rule: anyone signed in can create a BOM; after that only the person who
- * created it, or an admin, can change it.
+ * created it, or an admin, can change or delete it.
  *
  * Every row has a stable `rowId`. Purchase orders point to it, so:
  *  - a row that is already on an active PO cannot be deleted,
  *  - its supplier and unit cannot be changed.
+ *
+ * Delete rule: the whole BOM can only be deleted when no PO (Active or
+ * Cancelled) has a line of this style. Delete the PO first.
  */
 
 const crypto = require('crypto');
 const { Style, DevelopmentBom } = require('../../models/model');
 const { HttpError, isAdmin } = require('../userControllers/userController');
-const { norm, orderedByRow, ensureRowIds, withCalcs } = require('./requirements');
+const { norm, fmtList, orderedByRow, ensureRowIds, withCalcs, usageOf } = require('./requirements');
 
 const FIELDS = [
   'category',
@@ -38,13 +41,19 @@ const FIELDS = [
 const toClient = ({ _id, ...rest }) => ({ id: String(_id), ...rest });
 const sameText = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
+function readKey(source) {
+  const styleNo = norm(source.styleNo);
+  const modelCode = norm(source.modelCode);
+  const season = norm(source.season);
+  if (!styleNo || !modelCode || !season) throw new HttpError(400, 'Style no, model code and season are required.');
+  return { styleNo, modelCode, season };
+}
+
 async function getBom(req, res, next) {
   try {
-    const styleNo = norm(req.query.styleNo);
-    const modelCode = norm(req.query.modelCode);
-    if (!styleNo || !modelCode) throw new HttpError(400, 'Style no and model code are required.');
+    const key = readKey(req.query);
 
-    const doc = await DevelopmentBom.findOne({ styleNo, modelCode });
+    const doc = await DevelopmentBom.findOne(key);
     if (!doc) return res.json({ bom: null });
 
     await ensureRowIds(doc);
@@ -56,20 +65,16 @@ async function getBom(req, res, next) {
 
 async function saveBom(req, res, next) {
   try {
-    const styleNo = norm(req.body.styleNo);
-    const modelCode = norm(req.body.modelCode);
-    if (!styleNo || !modelCode) throw new HttpError(400, 'Style no and model code are required.');
+    const key = readKey(req.body);
     if (!Array.isArray(req.body.rows)) throw new HttpError(400, 'Invalid BOM data.');
 
     // The BOM must belong to a registered development style.
-    const rawModel = String(req.body.modelCode).trim();
-    if (!(await Style.exists({ styleNo, modelCode: rawModel }))) throw new HttpError(404, 'Style not found.');
+    if (!(await Style.exists(key))) throw new HttpError(404, 'Style not found.');
 
-    let doc = await DevelopmentBom.findOne({ styleNo, modelCode });
+    let doc = await DevelopmentBom.findOne(key);
     if (!doc) {
       doc = new DevelopmentBom({
-        styleNo,
-        modelCode,
+        ...key,
         registeredBy: { userId: req.currentUser._id, username: req.currentUser.username }, // never trusted from the browser
       });
     } else if (String(doc.registeredBy?.userId) !== String(req.currentUser._id) && !isAdmin(req.currentUser)) {
@@ -111,4 +116,30 @@ async function saveBom(req, res, next) {
   }
 }
 
-module.exports = { getBom, saveBom };
+async function deleteBom(req, res, next) {
+  try {
+    const key = readKey(req.query);
+
+    const doc = await DevelopmentBom.findOne(key);
+    if (!doc) throw new HttpError(404, 'BOM not found.');
+
+    if (String(doc.registeredBy?.userId) !== String(req.currentUser._id) && !isAdmin(req.currentUser)) {
+      throw new HttpError(403, 'Only the person who created this BOM or an admin can delete it.');
+    }
+
+    const use = await usageOf(key.styleNo, key.modelCode, key.season);
+    if (use.poNos.length) {
+      throw new HttpError(
+        409,
+        `Cannot delete: this style is on ${use.poNos.length} purchase order${use.poNos.length === 1 ? '' : 's'} (${fmtList(use.poNos)}). Delete the PO first, then the BOM.`
+      );
+    }
+
+    await doc.deleteOne();
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = { getBom, saveBom, deleteBom };

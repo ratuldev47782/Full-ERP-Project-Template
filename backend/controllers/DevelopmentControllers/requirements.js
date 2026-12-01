@@ -3,35 +3,38 @@
  *
  * Shared calculations for the BOM and Purchase Order screens.
  *
- *   Required Qty  = Consumption x Total sample qty x (1 + Wastage% / 100)
+ *   Required Qty  = Consumption x Sample qty x (1 + Wastage% / 100)
  *   Ordered Qty   = sum of that BOM row's qty on all ACTIVE purchase orders
  *   Remaining Qty = Required Qty - Ordered Qty
  *
- * "Total sample qty" is the sum of orderQty of every R&D style record that has
- * the same style no + model code (all colors), because one BOM is shared by all
- * of them.
+ * One BOM belongs to ONE style record (style no + model code + season), so
+ * "Sample qty" is simply the orderQty of that style record. Colors are not part
+ * of the key any more.
  *
  * Nothing calculated is stored on the BOM, so a change to the style quantity or
  * to the consumption is always reflected. Only PO lines are stored.
  */
 
 const crypto = require('crypto');
-const { Style, PurchaseOrder } = require('../../models/model');
+const { Style, DevelopmentBom, PurchaseOrder } = require('../../models/model');
 
 const norm = (v) => String(v || '').trim().toUpperCase();
 const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
-const keyOf = (styleNo, modelCode) => `${norm(styleNo)}|${norm(modelCode)}`;
+const keyOf = (styleNo, modelCode, season) => `${norm(styleNo)}|${norm(modelCode)}|${norm(season)}`;
 
 const calcRequired = (row, orderQty) =>
   round3((Number(row.consumption) || 0) * (Number(orderQty) || 0) * (1 + (Number(row.wastage) || 0) / 100));
 
-/** Total sample qty per style no + model code. `filter` is a Style query. */
+/** "PO-1, PO-2, PO-3 +4 more" for error messages. */
+const fmtList = (items, max = 5) => items.slice(0, max).join(', ') + (items.length > max ? ` +${items.length - max} more` : '');
+
+/** Sample qty per style no + model code + season. `filter` is a Style query. */
 async function styleTotals(filter = {}) {
-  const styles = await Style.find(filter).select('styleNo modelCode orderQty').lean();
+  const styles = await Style.find(filter).select('styleNo modelCode season orderQty').lean();
   const map = new Map();
   for (const s of styles) {
-    const k = keyOf(s.styleNo, s.modelCode);
-    const g = map.get(k) || { styleNo: norm(s.styleNo), modelCode: norm(s.modelCode), orderQty: 0 };
+    const k = keyOf(s.styleNo, s.modelCode, s.season);
+    const g = map.get(k) || { styleNo: norm(s.styleNo), modelCode: norm(s.modelCode), season: norm(s.season), orderQty: 0 };
     g.orderQty += Number(s.orderQty) || 0;
     map.set(k, g);
   }
@@ -51,7 +54,22 @@ async function orderedByRow(rowIds) {
   return new Map(agg.map((a) => [a._id, round3(a.qty)]));
 }
 
-/** Older BOMs have no rowId on their rows: give each one a stable id (one-time, lazy). */
+/**
+ * What is attached to a style record?
+ *  - hasBom / bomRows: its BOM
+ *  - poNos: every PO (Active AND Cancelled) that has a line of this style
+ * A style can only be deleted when both are empty.
+ */
+async function usageOf(styleNo, modelCode, season) {
+  const key = { styleNo: norm(styleNo), modelCode: norm(modelCode), season: norm(season) };
+  const [bom, poNos] = await Promise.all([
+    DevelopmentBom.findOne(key).select('rows.rowId').lean(),
+    PurchaseOrder.distinct('poNo', { lines: { $elemMatch: key } }),
+  ]);
+  return { hasBom: Boolean(bom), bomRows: bom ? bom.rows.length : 0, poNos: poNos.sort() };
+}
+
+/** Rows without a rowId get one (one-time, lazy). */
 async function ensureRowIds(doc) {
   let changed = false;
   doc.rows.forEach((r) => {
@@ -64,10 +82,11 @@ async function ensureRowIds(doc) {
   return doc;
 }
 
-/** Adds orderQty (total), and requiredQty / orderedQty / remainingQty to each row of a plain BOM object. */
+/** Adds orderQty (sample qty), and requiredQty / orderedQty / remainingQty to each row of a plain BOM object. */
 async function withCalcs(bom) {
-  const totals = await styleTotals({ styleNo: norm(bom.styleNo) });
-  const orderQty = totals.get(keyOf(bom.styleNo, bom.modelCode))?.orderQty || 0;
+  const key = { styleNo: norm(bom.styleNo), modelCode: norm(bom.modelCode), season: norm(bom.season) };
+  const totals = await styleTotals(key);
+  const orderQty = totals.get(keyOf(key.styleNo, key.modelCode, key.season))?.orderQty || 0;
   const ordered = await orderedByRow(bom.rows.map((r) => r.rowId));
   const rows = bom.rows.map((r) => {
     const requiredQty = calcRequired(r, orderQty);
@@ -77,4 +96,4 @@ async function withCalcs(bom) {
   return { ...bom, orderQty, rows };
 }
 
-module.exports = { norm, round3, keyOf, calcRequired, styleTotals, orderedByRow, ensureRowIds, withCalcs };
+module.exports = { norm, round3, keyOf, fmtList, calcRequired, styleTotals, orderedByRow, usageOf, ensureRowIds, withCalcs };
