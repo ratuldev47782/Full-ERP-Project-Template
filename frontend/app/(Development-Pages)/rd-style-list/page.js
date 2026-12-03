@@ -2,9 +2,9 @@
 
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { ImagePlus, Loader2, Lock, Minus, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AppShell, { API_URL, isAdminUser } from '../../components/AppShell';
 
 /* ---------- theme constants (Flat Teal & Zinc) ---------- */
@@ -24,11 +24,11 @@ const hintCls = 'mt-0.5 text-[11px] text-zinc-500';
 
 /* ---------- config ---------- */
 const API = `${API_URL}/api`;
-const SEASON_TYPES = ['FW','SS','AW'];
+const SEASON_TYPES = ['FW', 'SS', 'AW'];
 const PRODUCT_TYPES = ['Jacket', 'Pants', 'Shorts', 'Vest', 'Shirt', 'Base layer', 'Accessory'];
-const SAMPLE_TYPES = ['MS','SS','MS+SS','Proto','Selection','Range Review','Color Sample','Size Set','Master Sample'];
+const SAMPLE_TYPES = ['MS', 'SS', 'MS+SS', 'Proto', 'Selection', 'Range Review', 'Color Sample', 'Size Set', 'Master Sample'];
 // TODO: replace with data from your API when customers / developers become real records.
-const CUSTOMERS = ['DECATHLON WOVEN', 'DECATHLON KNIT'];
+const CUSTOMERS = ['DECATHLON (WOVEN)', 'DECATHLON (KNIT)'];
 const HKD_DEVELOPERS = ['Developer - 1', 'Developer - 2', 'Developer -3'];
 const MAX_IMAGE = 5 * 1024 * 1024;
 
@@ -336,44 +336,43 @@ function RdStyleList({ user }) {
 
   return (
     <div className="text-zinc-900">
-        {/* Title */}
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 className="text-2xl font-semibold text-zinc-900">R&amp;D Style List</h2>
-            <p className="mt-0.5 text-sm tabular-nums text-zinc-500">
-              {loading ? 'Loading…' : `${styles.length} development style${styles.length === 1 ? '' : 's'}`}
-            </p>
-          </div>
-          <button type="button" onClick={openNew} className={btnPrimary}>
-            <span className="inline-flex items-center gap-2">
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              New style
-            </span>
-          </button>
+      {/* Title */}
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-semibold text-zinc-900">R&amp;D Style List</h2>
+          <p className="mt-0.5 text-sm tabular-nums text-zinc-500">
+            {loading ? 'Loading…' : `${styles.length} development style${styles.length === 1 ? '' : 's'}`}
+          </p>
         </div>
+        <button type="button" onClick={openNew} className={btnPrimary}>
+          <span className="inline-flex items-center gap-2">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            New style
+          </span>
+        </button>
+      </div>
 
-        {message && !showForm ? (
-          <div
-            role="status"
-            className={`mb-4 rounded-md border border-l-4 border-zinc-300 bg-white px-4 py-2.5 text-sm ${
-              message.type === 'ok' ? 'border-l-teal-700 text-zinc-800' : 'border-l-red-700 text-red-700'
+      {message && !showForm ? (
+        <div
+          role="status"
+          className={`mb-4 rounded-md border border-l-4 border-zinc-300 bg-white px-4 py-2.5 text-sm ${message.type === 'ok' ? 'border-l-teal-700 text-zinc-800' : 'border-l-red-700 text-red-700'
             }`}
-          >
-            {message.text}
-          </div>
-        ) : null}
+        >
+          {message.text}
+        </div>
+      ) : null}
 
-        {/* Form */}
-        {showForm ? (
-          <div
-            className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-zinc-900/40 p-3 md:items-center md:p-6"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="new-style-title"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget && !saving) setShowForm(false);
-            }}
-          >
+      {/* Form */}
+      {showForm ? (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-zinc-900/40 p-3 md:items-center md:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-style-title"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !saving) setShowForm(false);
+          }}
+        >
           <form onSubmit={submit} className="flex max-h-[92vh] w-full max-w-4xl flex-col rounded-md border border-zinc-300 bg-white" noValidate>
             <div className="flex shrink-0 items-start justify-between gap-3 border-b border-zinc-200 px-4 py-2.5">
               <div>
@@ -399,9 +398,8 @@ function RdStyleList({ user }) {
               {message ? (
                 <div
                   role="alert"
-                  className={`rounded-md border border-l-4 border-zinc-300 bg-white px-3 py-2 text-sm ${
-                    message.type === 'ok' ? 'border-l-teal-700 text-zinc-800' : 'border-l-red-700 text-red-700'
-                  }`}
+                  className={`rounded-md border border-l-4 border-zinc-300 bg-white px-3 py-2 text-sm ${message.type === 'ok' ? 'border-l-teal-700 text-zinc-800' : 'border-l-red-700 text-red-700'
+                    }`}
                 >
                   {message.text}
                 </div>
@@ -650,142 +648,142 @@ function RdStyleList({ user }) {
               </button>
             </div>
           </form>
-          </div>
-        ) : null}
+        </div>
+      ) : null}
 
-        {/* List */}
-        <section className="rounded-md border border-zinc-300 bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3">
-            <h3 className="text-sm font-semibold text-zinc-900">Development styles</h3>
-            <div className="relative w-full sm:w-64">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search style, model, season, color, size" className={`${inputCls} pl-9`} />
-            </div>
+      {/* List */}
+      <section className="rounded-md border border-zinc-300 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3">
+          <h3 className="text-sm font-semibold text-zinc-900">Development styles</h3>
+          <div className="relative w-full sm:w-64">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search style, model, season, color, size" className={`${inputCls} pl-9`} />
           </div>
+        </div>
 
-          <div className="overflow-auto">
-            <table className="w-full min-w-[1900px] text-left text-[13px]">
-              <thead className={thead}>
+        <div className="overflow-auto">
+          <table className="w-full min-w-[1900px] text-left text-[13px]">
+            <thead className={thead}>
+              <tr>
+                <th className={th}>Image</th>
+                <th className={th}>Style no</th>
+                <th className={th}>Model code</th>
+                <th className={th}>Season</th>
+                <th className={th}>Color</th>
+                <th className={th}>Customer</th>
+                <th className={th}>Brand</th>
+                <th className={th}>Buyer developer</th>
+                <th className={th}>HKD developer</th>
+                <th className={th}>Product type</th>
+                <th className={th}>Sample type</th>
+                <th className={th}>Description</th>
+                <th className={`${th} text-right`}>Qty</th>
+                <th className={th}>Size breakdown</th>
+                <th className={th}>Order date</th>
+                <th className={th}>Submission</th>
+                <th className={th}>Registered by</th>
+                <th className={th}>Created</th>
+                <th className={th}>Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
+              {loading ? (
                 <tr>
-                  <th className={th}>Image</th>
-                  <th className={th}>Style no</th>
-                  <th className={th}>Model code</th>
-                  <th className={th}>Season</th>
-                  <th className={th}>Color</th>
-                  <th className={th}>Customer</th>
-                  <th className={th}>Brand</th>
-                  <th className={th}>Buyer developer</th>
-                  <th className={th}>HKD developer</th>
-                  <th className={th}>Product type</th>
-                  <th className={th}>Sample type</th>
-                  <th className={th}>Description</th>
-                  <th className={`${th} text-right`}>Qty</th>
-                  <th className={th}>Size breakdown</th>
-                  <th className={th}>Order date</th>
-                  <th className={th}>Submission</th>
-                  <th className={th}>Registered by</th>
-                  <th className={th}>Created</th>
-                  <th className={th}>Actions</th>
+                  <td colSpan={19} className="px-4 py-12 text-center text-sm text-zinc-500">
+                    Loading styles…
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
-                {loading ? (
-                  <tr>
-                    <td colSpan={19} className="px-4 py-12 text-center text-sm text-zinc-500">
-                      Loading styles…
-                    </td>
-                  </tr>
-                ) : filtered.length === 0 ? (
-                  <tr>
-                    <td colSpan={19} className="px-4 py-12 text-center text-sm text-zinc-500">
-                      {styles.length === 0 ? 'No development styles yet. Select New style to add the first one.' : 'No styles match your search.'}
-                    </td>
-                  </tr>
-                ) : (
-                  filtered.map((s) => {
-                    const hasBom = s.bomRows !== null && s.bomRows !== undefined;
-                    const blocked = Boolean(deleteBlock(s));
-                    return (
-                      <tr key={s.id} className="hover:bg-zinc-50">
-                        <td className={td}>
-                          {s.image ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={`${API_URL}${s.image}`} alt={`Style ${s.styleNo}`} className="h-10 w-10 rounded-md border border-zinc-300 object-cover" />
-                          ) : (
-                            <div className="flex h-10 w-10 items-center justify-center rounded-md border border-zinc-300 bg-zinc-100 text-zinc-400">
-                              <ImagePlus className="h-4 w-4" aria-hidden="true" />
-                            </div>
-                          )}
-                        </td>
-                        <td className={`${td} whitespace-nowrap font-semibold text-zinc-900`}>{s.styleNo}</td>
-                        <td className={`${td} whitespace-nowrap font-semibold`}>{s.modelCode}</td>
-                        <td className={`${td} whitespace-nowrap`}>{s.season}</td>
-                        <td className={td}>{s.colorName}</td>
-                        <td className={td}>{s.customer}</td>
-                        <td className={td}>{s.brandName}</td>
-                        <td className={td}>{s.buyerDeveloper}</td>
-                        <td className={td}>{s.hkdDeveloper}</td>
-                        <td className={td}>{s.productType}</td>
-                        <td className={td}>{s.sampleType}</td>
-                        <td className={`${td} min-w-[200px] max-w-[280px] whitespace-pre-wrap text-zinc-700`}>{s.description || '—'}</td>
-                        <td className={`${td} text-right font-semibold`}>{s.orderQty}</td>
-                        <td className={`${td} min-w-[180px]`}>
-                          <div className="flex flex-wrap gap-1">
-                            {(s.sizes || []).map((z, i) => (
-                              <span key={`${z.size}-${i}`} className="whitespace-nowrap rounded-md border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-700">
-                                {z.size} <span className="text-teal-800">×{z.qty}</span>
-                              </span>
-                            ))}
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={19} className="px-4 py-12 text-center text-sm text-zinc-500">
+                    {styles.length === 0 ? 'No development styles yet. Select New style to add the first one.' : 'No styles match your search.'}
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((s) => {
+                  const hasBom = s.bomRows !== null && s.bomRows !== undefined;
+                  const blocked = Boolean(deleteBlock(s));
+                  return (
+                    <tr key={s.id} className="hover:bg-zinc-50">
+                      <td className={td}>
+                        {s.image ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={`${API_URL}${s.image}`} alt={`Style ${s.styleNo}`} className="h-10 w-10 rounded-md border border-zinc-300 object-cover" />
+                        ) : (
+                          <div className="flex h-10 w-10 items-center justify-center rounded-md border border-zinc-300 bg-zinc-100 text-zinc-400">
+                            <ImagePlus className="h-4 w-4" aria-hidden="true" />
                           </div>
-                        </td>
-                        <td className={`${td} whitespace-nowrap`}>{fmtDate(s.orderDate)}</td>
-                        <td className={`${td} whitespace-nowrap`}>{fmtDate(s.submissionDate)}</td>
-                        <td className={td}>{s.registeredBy?.username || '—'}</td>
-                        <td className={`${td} whitespace-nowrap`}>{fmtDate(s.createdAt)}</td>
-                        <td className={td}>
-                          <div className="flex min-w-[230px] flex-wrap gap-1.5">
-                            {canEdit(s) ? (
-                              <button type="button" onClick={() => openEdit(s)} aria-label={`Edit style ${s.styleNo} ${s.modelCode}`} className={btnSmall}>
-                                <span className="inline-flex items-center gap-1.5">
-                                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
-                                </span>
-                              </button>
-                            ) : null}
-                            <Link href={bomHref(s)} className={btnSmall} aria-label={`Open BOM of style ${s.styleNo} ${s.modelCode}`}>
-                              BOM{hasBom ? ` (${s.bomRows})` : ''}
+                        )}
+                      </td>
+                      <td className={`${td} whitespace-nowrap font-semibold text-zinc-900`}>{s.styleNo}</td>
+                      <td className={`${td} whitespace-nowrap font-semibold`}>{s.modelCode}</td>
+                      <td className={`${td} whitespace-nowrap`}>{s.season}</td>
+                      <td className={td}>{s.colorName}</td>
+                      <td className={td}>{s.customer}</td>
+                      <td className={td}>{s.brandName}</td>
+                      <td className={td}>{s.buyerDeveloper}</td>
+                      <td className={td}>{s.hkdDeveloper}</td>
+                      <td className={td}>{s.productType}</td>
+                      <td className={td}>{s.sampleType}</td>
+                      <td className={`${td} min-w-[200px] max-w-[280px] whitespace-pre-wrap text-zinc-700`}>{s.description || '—'}</td>
+                      <td className={`${td} text-right font-semibold`}>{s.orderQty}</td>
+                      <td className={`${td} min-w-[180px]`}>
+                        <div className="flex flex-wrap gap-1">
+                          {(s.sizes || []).map((z, i) => (
+                            <span key={`${z.size}-${i}`} className="whitespace-nowrap rounded-md border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-700">
+                              {z.size} <span className="text-teal-800">×{z.qty}</span>
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className={`${td} whitespace-nowrap`}>{fmtDate(s.orderDate)}</td>
+                      <td className={`${td} whitespace-nowrap`}>{fmtDate(s.submissionDate)}</td>
+                      <td className={td}>{s.registeredBy?.username || '—'}</td>
+                      <td className={`${td} whitespace-nowrap`}>{fmtDate(s.createdAt)}</td>
+                      <td className={td}>
+                        <div className="flex min-w-[230px] flex-wrap gap-1.5">
+                          {canEdit(s) ? (
+                            <button type="button" onClick={() => openEdit(s)} aria-label={`Edit style ${s.styleNo} ${s.modelCode}`} className={btnSmall}>
+                              <span className="inline-flex items-center gap-1.5">
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
+                              </span>
+                            </button>
+                          ) : null}
+                          <Link href={bomHref(s)} className={btnSmall} aria-label={`Open BOM of style ${s.styleNo} ${s.modelCode}`}>
+                            BOM{hasBom ? ` (${s.bomRows})` : ''}
+                          </Link>
+                          {s.poCount > 0 ? (
+                            <Link href={poHref(s)} className={btnSmall} aria-label={`Open purchase orders of style ${s.styleNo} ${s.modelCode}`}>
+                              PO ({s.poCount})
                             </Link>
-                            {s.poCount > 0 ? (
-                              <Link href={poHref(s)} className={btnSmall} aria-label={`Open purchase orders of style ${s.styleNo} ${s.modelCode}`}>
-                                PO ({s.poCount})
-                              </Link>
-                            ) : (
-                              <span className="inline-block cursor-not-allowed whitespace-nowrap rounded-md border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-400" title="No purchase order for this style yet">
-                                PO (0)
+                          ) : (
+                            <span className="inline-block cursor-not-allowed whitespace-nowrap rounded-md border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-400" title="No purchase order for this style yet">
+                              PO (0)
+                            </span>
+                          )}
+                          {canEdit(s) ? (
+                            <button
+                              type="button"
+                              onClick={() => removeStyle(s)}
+                              aria-label={`Delete style ${s.styleNo} ${s.modelCode}`}
+                              title={blocked ? 'Has a BOM or PO. Click to see why it cannot be deleted.' : 'Delete this style'}
+                              className={`${btnSmallDanger} ${blocked ? 'opacity-50' : ''}`}
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Delete
                               </span>
-                            )}
-                            {canEdit(s) ? (
-                              <button
-                                type="button"
-                                onClick={() => removeStyle(s)}
-                                aria-label={`Delete style ${s.styleNo} ${s.modelCode}`}
-                                title={blocked ? 'Has a BOM or PO. Click to see why it cannot be deleted.' : 'Delete this style'}
-                                className={`${btnSmallDanger} ${blocked ? 'opacity-50' : ''}`}
-                              >
-                                <span className="inline-flex items-center gap-1.5">
-                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Delete
-                                </span>
-                              </button>
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                            </button>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }
