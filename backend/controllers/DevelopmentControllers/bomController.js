@@ -12,6 +12,9 @@
  *  - a row that is already on an active PO cannot be deleted,
  *  - its supplier and unit cannot be changed.
  *
+ * The "Model" of every row (stored as gmtsModel) is always the model code of the
+ * style this BOM belongs to. It is set by the server, never trusted from the browser.
+ *
  * Delete rule: the whole BOM can only be deleted when no PO (Active or
  * Cancelled) has a line of this style. Delete the PO first.
  */
@@ -87,6 +90,7 @@ async function saveBom(req, res, next) {
     const seen = new Set();
     const rows = req.body.rows.map((r) => {
       const clean = Object.fromEntries(FIELDS.map((k) => [k, r[k]]));
+      clean.gmtsModel = key.modelCode; // "Model" is always the registered style's model code
       const keep = r.rowId && knownIds.has(r.rowId) && !seen.has(r.rowId);
       clean.rowId = keep ? r.rowId : crypto.randomUUID();
       seen.add(clean.rowId);

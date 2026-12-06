@@ -2,8 +2,8 @@
 
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Loader2, Plus, Save, Search, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, ImagePlus, Loader2, Plus, Save, Search, Trash2 } from 'lucide-react';
 import AppShell, { API_URL, isAdminUser } from '../../components/AppShell';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700/40';
@@ -13,8 +13,10 @@ const btnSecondary = `${btn} border-zinc-300 bg-white text-zinc-700 hover:bg-zin
 const btnDanger = `${btn} border-red-300 bg-white text-red-700 hover:bg-red-50`;
 const btnPrimary = `${btn} border-teal-800 bg-teal-800 text-white hover:bg-teal-900`;
 const th = 'border border-zinc-300 bg-zinc-100 px-1.5 py-0.5 text-center text-[10px] font-medium text-zinc-600';
+const thPo = 'border border-zinc-300 bg-teal-50 px-1.5 py-0.5 text-center text-[10px] font-medium text-teal-800';
 const td = 'border border-zinc-300 p-0';
 const cell = 'block h-5 w-full bg-transparent px-1.5 text-[11px] text-zinc-900 outline-none focus:bg-teal-50 focus:ring-2 focus:ring-inset focus:ring-teal-700 disabled:text-zinc-700';
+const autoCell = 'block h-5 w-full cursor-default bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none';
 const calcCell = 'border border-zinc-300 bg-zinc-50 px-1.5 text-right text-[11px] tabular-nums';
 
 const API = `${API_URL}/api`;
@@ -23,8 +25,12 @@ const UNITS = ['Yard', 'Meter', 'Pcs', 'Kg', 'Cone', 'Set', 'Roll', 'Sheet']; //
 
 // Category is not a column: every category has its own section.
 // Consumption sits right before Wastage %, so Excel pastes must follow this order.
+// auto: true = filled from the selected style, read-only.
+//   styleNo   -> the style no (display only, not stored in the BOM row)
+//   gmtsModel -> the style's model code (stored, so the PO page keeps working)
 const COLS = [
-  { key: 'gmtsModel', label: 'GMTS Model', w: 110 },
+  { key: 'styleNo', label: 'Style', w: 100, auto: true },
+  { key: 'gmtsModel', label: 'Model', w: 110, auto: true },
   { key: 'materialName', label: 'Material Name', w: 170, required: true },
   { key: 'materialModelCode', label: 'Material Model Code', w: 140 },
   { key: 'materialDescription', label: 'Material Description', w: 220 },
@@ -43,27 +49,31 @@ const COLS = [
 const CALC_COLS = ['Required Qty', 'Ordered Qty', 'Remaining Qty'];
 const SL_W = 36;
 const CALC_W = 96;
+const PO_W = 120; // width of EACH PO column (one column per PO no)
 const ACTION_W = 32;
 
 const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
 
-// rowId is added by the server when the BOM is saved.
-const emptyRow = (category) => ({ category, ...Object.fromEntries(COLS.map((c) => [c.key, c.type === 'number' ? 0 : ''])) });
+// rowId is added by the server when the BOM is saved. gmtsModel (shown as "Model") is always the style's model code.
+const emptyRow = (category, modelCode) => ({
+  category,
+  ...Object.fromEntries(COLS.filter((c) => !c.auto).map((c) => [c.key, c.type === 'number' ? 0 : ''])),
+  gmtsModel: modelCode || '',
+});
 const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-') : '—');
 
 // A BOM belongs to one style record: style no + model code + season.
 const bomQuery = (s) => `styleNo=${encodeURIComponent(s.styleNo)}&modelCode=${encodeURIComponent(s.modelCode)}&season=${encodeURIComponent(s.season)}`;
 
-// Info card content: four groups of label / value rows.
+// Info card content: groups of label / value rows (style no, model, season and color are shown in the top strip).
 const infoGroups = (s) => [
   {
     title: 'Style',
     rows: [
       ['Customer', s.customer],
       ['Brand', s.brandName],
-      ['Season', s.season],
       ['Product type', s.productType],
       ['Sample type', s.sampleType],
     ],
@@ -82,8 +92,6 @@ const infoGroups = (s) => [
     rows: [
       ['Order date', fmtDate(s.orderDate)],
       ['Submission date', fmtDate(s.submissionDate)],
-      ['Model code', s.modelCode],
-      ['Color', s.colorName],
     ],
   },
   {
@@ -92,7 +100,130 @@ const infoGroups = (s) => [
   },
 ];
 
+/* ---------- custom horizontal scroller ---------- */
+// The native scrollbar is hidden. A styled bar (arrows + draggable thumb) sticks to the bottom of the screen,
+// so it can be used without scrolling down to the end of the tables.
+function HScroll({ children }) {
+  const viewRef = useRef(null);
+  const trackRef = useRef(null);
+  const drag = useRef(null);
+  const [m, setM] = useState({ client: 0, scroll: 0, left: 0, track: 0 });
+
+  const measure = useCallback(() => {
+    const v = viewRef.current;
+    const t = trackRef.current;
+    if (!v || !t) return;
+    setM({ client: v.clientWidth, scroll: v.scrollWidth, left: v.scrollLeft, track: t.clientWidth });
+  }, []);
+
+  useEffect(() => {
+    measure();
+    const v = viewRef.current;
+    if (!v) return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(v);
+    if (v.firstElementChild) ro.observe(v.firstElementChild);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [measure]);
+
+  const maxLeft = Math.max(0, m.scroll - m.client);
+  const scrollable = maxLeft > 1;
+  const thumbW = scrollable && m.track ? Math.max(40, (m.track * m.client) / m.scroll) : m.track;
+  const room = Math.max(1, m.track - thumbW);
+  const thumbX = scrollable ? (m.left / maxLeft) * room : 0;
+
+  const scrollTo = (left) => {
+    const v = viewRef.current;
+    if (v) v.scrollLeft = Math.min(maxLeft, Math.max(0, left));
+  };
+  const nudge = (dx) => viewRef.current?.scrollBy({ left: dx, behavior: 'smooth' });
+
+  const onThumbDown = (e) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, left: viewRef.current.scrollLeft };
+  };
+  const onThumbMove = (e) => {
+    if (!drag.current) return;
+    scrollTo(drag.current.left + ((e.clientX - drag.current.x) * maxLeft) / room);
+  };
+  const onThumbUp = () => {
+    drag.current = null;
+  };
+  const onTrackDown = (e) => {
+    if (e.target !== e.currentTarget) return;
+    const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
+    scrollTo(((x - thumbW / 2) / room) * maxLeft);
+  };
+  const onThumbKey = (e) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      nudge(-120);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      nudge(120);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      scrollTo(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      scrollTo(maxLeft);
+    }
+  };
+
+  const arrow = `flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-600 hover:bg-zinc-50 disabled:opacity-40 ${focus}`;
+
+  return (
+    <div className="rounded-md border border-zinc-300 bg-white">
+      <style>{'.bom-no-sb{scrollbar-width:none;-ms-overflow-style:none}.bom-no-sb::-webkit-scrollbar{display:none}'}</style>
+      <div ref={viewRef} onScroll={measure} className="bom-no-sb overflow-x-auto">
+        {children}
+      </div>
+
+      {/* custom scrollbar, always visible at the bottom of the screen */}
+      <div
+        className={`sticky bottom-0 z-20 flex items-center gap-2 rounded-b-md border-t border-zinc-300 bg-zinc-50 px-2 py-1.5 transition-opacity ${scrollable ? '' : 'pointer-events-none opacity-40'}`}
+      >
+        <button type="button" onClick={() => nudge(-240)} disabled={!scrollable || m.left <= 0} aria-label="Scroll left" className={arrow}>
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <div ref={trackRef} onPointerDown={onTrackDown} className="relative h-3 flex-1 cursor-pointer rounded-md bg-zinc-200">
+          <div
+            role="scrollbar"
+            aria-orientation="horizontal"
+            aria-controls="bom-tables"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(maxLeft)}
+            aria-valuenow={Math.round(m.left)}
+            tabIndex={scrollable ? 0 : -1}
+            onPointerDown={onThumbDown}
+            onPointerMove={onThumbMove}
+            onPointerUp={onThumbUp}
+            onPointerCancel={onThumbUp}
+            onKeyDown={onThumbKey}
+            style={{ width: thumbW, transform: `translateX(${thumbX}px)`, touchAction: 'none' }}
+            className={`absolute left-0 top-0 h-3 cursor-grab rounded-md bg-teal-700 hover:bg-teal-800 active:cursor-grabbing ${focus}`}
+          />
+        </div>
+        <button type="button" onClick={() => nudge(240)} disabled={!scrollable || m.left >= maxLeft - 1} aria-label="Scroll right" className={arrow}>
+          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function InfoCard({ style: s }) {
+  const ident = [
+    ['Style no', s.styleNo],
+    ['Model', s.modelCode],
+    ['Season', s.season],
+    ['Color', s.colorName],
+  ];
   return (
     <section className="mb-2 overflow-hidden rounded-md border border-zinc-300 bg-white">
       {/* Identity */}
@@ -106,19 +237,17 @@ function InfoCard({ style: s }) {
           </div>
         )}
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h3 className="text-2xl font-semibold tabular-nums text-zinc-900">{s.styleNo}</h3>
-            <span className="rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-xs font-medium tabular-nums text-zinc-700">Model {s.modelCode}</span>
-            <span className="rounded-md border border-teal-700 bg-white px-2 py-0.5 text-xs font-medium text-teal-800">{s.colorName}</span>
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+            {ident.map(([label, value], i) => (
+              <div key={label} className={`rounded-md border bg-white px-3 py-1.5 ${i === 0 ? 'border-teal-700' : 'border-zinc-300'}`}>
+                <p className="text-[11px] font-medium text-zinc-500">{label}</p>
+                <p className={`truncate font-semibold tabular-nums text-zinc-900 ${i === 0 ? 'text-xl' : 'text-base'}`} title={String(value || '')}>
+                  {value || '—'}
+                </p>
+              </div>
+            ))}
           </div>
-          <p className="mt-1 text-sm text-zinc-700">
-            <span className="font-medium text-zinc-900">{s.customer}</span>
-            <span className="mx-2 text-zinc-300">|</span>
-            <span>{s.brandName}</span>
-            <span className="mx-2 text-zinc-300">|</span>
-            <span>{s.season}</span>
-          </p>
-          {s.description ? <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-xs text-zinc-500">{s.description}</p> : null}
+          {s.description ? <p className="mt-1.5 line-clamp-2 whitespace-pre-wrap text-xs text-zinc-500">{s.description}</p> : null}
         </div>
         <div className="shrink-0 rounded-md border border-teal-700/30 bg-teal-50 px-4 py-2 text-right">
           <p className="text-xs text-teal-800">BOM quantity basis</p>
@@ -171,6 +300,8 @@ function BomRegistration({ user }) {
   const [bomDoc, setBomDoc] = useState(null);
   const [bomLoading, setBomLoading] = useState(false);
   const autoOpened = useRef(false);
+  const hist = useRef([]); // undo history: one snapshot per change
+  const [act, setAct] = useState(null); // cell that shows the fill handle
 
   const selected = useMemo(() => styles.find((s) => s.id === selectedId) || null, [styles, selectedId]);
   const isCreatorOrAdmin = Boolean(bomDoc) && (isAdminUser(user) || String(bomDoc.registeredBy?.userId) === String(user?.id));
@@ -185,8 +316,18 @@ function BomRegistration({ user }) {
   // Required Qty = Consumption x sample qty x (1 + Wastage % / 100). Updates while typing.
   const requiredOf = (row) => round3((Number(row.consumption) || 0) * groupQty * (1 + (Number(row.wastage) || 0) / 100));
 
+  // Value of a read-only auto column, taken from the selected style.
+  const autoValue = (key) => (key === 'styleNo' ? selected?.styleNo : selected?.modelCode) || '';
+
+  // One column per active PO that has at least one material of this BOM. Same list for every category table.
+  const poNos = useMemo(() => {
+    const set = new Set();
+    rows.forEach((r) => (r.pos || []).forEach((p) => set.add(p.poNo)));
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [rows]);
+
   // Every category table has the same fixed width, so one scrollbar moves all of them together.
-  const tableWidth = SL_W + COLS.reduce((n, c) => n + c.w, 0) + CALC_COLS.length * CALC_W + (canEdit ? ACTION_W : 0);
+  const tableWidth = SL_W + COLS.reduce((n, c) => n + c.w, 0) + CALC_COLS.length * CALC_W + poNos.length * PO_W + (canEdit ? ACTION_W : 0);
 
   useEffect(() => {
     (async () => {
@@ -215,7 +356,11 @@ function BomRegistration({ user }) {
     ? styles.filter((s) => [s.styleNo, s.customer, s.brandName, s.colorName, s.modelCode, s.season].some((v) => (v || '').toLowerCase().includes(q))).slice(0, 8)
     : [];
 
-  const loadRows = (doc) => setRows((doc?.rows || []).map((r) => ({ ...r })));
+  // Every row always carries the style's model code (older BOMs had it empty or typed by hand). Also clears the undo history.
+  const loadRows = (doc) => {
+    hist.current = [];
+    setRows((doc?.rows || []).map((r) => ({ ...r, gmtsModel: doc.modelCode || r.gmtsModel || '' })));
+  };
 
   const choose = async (s) => {
     if (dirty && !window.confirm('You have unsaved BOM changes. Discard them?')) return;
@@ -249,13 +394,22 @@ function BomRegistration({ user }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, styles]);
 
-  /* ---------- rows ---------- */
+  /* ---------- rows + undo ---------- */
+  // Every change saves a snapshot first, so Ctrl+Z goes back one step at a time (last 100 changes).
   const edit = (fn) => {
+    hist.current = [...hist.current.slice(-99), rows];
     setRows(fn);
     setDirty(true);
   };
+  const undo = () => {
+    const p = hist.current.pop();
+    if (p) {
+      setRows(p);
+      setDirty(true);
+    }
+  };
   const setCell = (i, key, v) => edit((rs) => rs.map((r, idx) => (idx === i ? { ...r, [key]: v } : r)));
-  const addRow = (cat) => edit((rs) => [...rs, emptyRow(cat)]);
+  const addRow = (cat) => edit((rs) => [...rs, emptyRow(cat, selected?.modelCode)]);
   const removeRow = (i) => edit((rs) => rs.filter((_, idx) => idx !== i));
   const revert = () => {
     loadRows(bomDoc);
@@ -263,8 +417,40 @@ function BomRegistration({ user }) {
     setMessage(null);
   };
 
+  /* ---------- Excel fill handle: drag the small square down to copy the cell value ---------- */
+  // The whole drag is ONE undo step. Supplier / Unit of rows already on a PO are skipped.
+  const startFill = (e, ci, cat, r, c) => {
+    e.preventDefault();
+    const base = rows;
+    const key = COLS[c].key;
+    const idxs = base.map((x, i) => (x.category === cat ? i : -1)).filter((i) => i >= 0);
+    const v = base[idxs[r]][key];
+    hist.current = [...hist.current.slice(-99), base];
+    const move = (ev) => {
+      const t = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('td')?.querySelector('[data-cell]');
+      const [tc, tr, tk] = (t?.dataset.cell || '').split('-').map(Number);
+      if (tc !== ci || tk !== c || !(tr > r)) return;
+      setRows(base.map((x, i) => {
+        const n = idxs.indexOf(i);
+        return n > r && n <= tr && !(x.orderedQty > 0 && (key === 'supplier' || key === 'unit')) ? { ...x, [key]: v } : x;
+      }));
+      setDirty(true);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
   /* ---------- Excel behaviour ---------- */
   const onKey = (e, ci, r, c) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && hist.current.length) {
+      e.preventDefault();
+      undo();
+      return;
+    }
     const go = (dr) => {
       const el = document.querySelector(`[data-cell="${ci}-${r + dr}-${c}"]`);
       if (!el) return;
@@ -277,7 +463,7 @@ function BomRegistration({ user }) {
     else if ((e.target.type === 'text' || e.target.type === 'number') && e.key === 'ArrowUp') go(-1);
   };
 
-  // Paste a block of cells copied from Excel.
+  // Paste a block of cells copied from Excel. The auto columns (Style, Model) are skipped.
   const onPaste = (e, cat, r, c) => {
     const text = e.clipboardData.getData('text');
     if (!text.includes('\t') && !text.includes('\n')) return;
@@ -289,13 +475,13 @@ function BomRegistration({ user }) {
       grid.forEach((line, dr) => {
         let gi = idxs[r + dr];
         if (gi === undefined) {
-          next.push(emptyRow(cat));
+          next.push(emptyRow(cat, selected?.modelCode));
           gi = next.length - 1;
           idxs.push(gi);
         }
         line.forEach((val, dc) => {
           const col = COLS[c + dc];
-          if (!col) return;
+          if (!col || col.auto) return;
           const v = val.trim();
           next[gi][col.key] = col.type === 'number' ? Number(v) || 0 : col.type === 'select' ? col.options.find((o) => o.toLowerCase() === v.toLowerCase()) || '' : v;
         });
@@ -327,7 +513,7 @@ function BomRegistration({ user }) {
     setMessage(null);
     try {
       const sorted = rows
-        .map((r) => ({ ...r, wastage: Number(r.wastage) || 0, consumption: Number(r.consumption) || 0 }))
+        .map((r) => ({ ...r, gmtsModel: selected.modelCode, wastage: Number(r.wastage) || 0, consumption: Number(r.consumption) || 0 }))
         .sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category));
       const res = await fetch(`${API}/bom`, {
         method: 'PUT',
@@ -357,6 +543,7 @@ function BomRegistration({ user }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not delete the BOM.');
       setBomDoc(null);
+      hist.current = [];
       setRows([]);
       setDirty(false);
       setMessage({ type: 'ok', text: `BOM of style ${selected.styleNo} / ${selected.modelCode} (${selected.season}) deleted. You can delete the style now from the R&D Style List.` });
@@ -424,7 +611,7 @@ function BomRegistration({ user }) {
               {bomDoc?.registeredBy?.username ? ` · by ${bomDoc.registeredBy.username}` : ''}
               {dirty ? ' · unsaved changes' : ''}
               {!canEdit && !bomLoading ? ' · view only' : ''}
-              {canEdit ? ' · Enter/↑↓ move, paste from Excel works' : ''}
+              {canEdit ? ' · Enter/↑↓ move, Ctrl+Z undo, drag the corner square to fill, paste from Excel works' : ''}
             </p>
             {canEdit || canDelete ? (
               <div className="flex gap-2">
@@ -456,9 +643,9 @@ function BomRegistration({ user }) {
               <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Loading BOM…
             </div>
           ) : (
-            // ONE horizontal scrollbar for every category.
-            <div className="overflow-x-auto rounded-md border border-zinc-300 bg-white">
-              <div className="w-max min-w-full">
+            // ONE custom scroller for every category.
+            <HScroll>
+              <div id="bom-tables" className="w-max min-w-full">
                 {CATEGORIES.map((cat, ci) => {
                   const items = rows.map((row, i) => ({ row, i })).filter((x) => x.row.category === cat);
                   return (
@@ -481,6 +668,7 @@ function BomRegistration({ user }) {
                           <col style={{ width: SL_W }} />
                           {COLS.map((c) => <col key={c.key} style={{ width: c.w }} />)}
                           {CALC_COLS.map((label) => <col key={label} style={{ width: CALC_W }} />)}
+                          {poNos.map((po) => <col key={po} style={{ width: PO_W }} />)}
                           {canEdit ? <col style={{ width: ACTION_W }} /> : null}
                         </colgroup>
                         <thead>
@@ -494,13 +682,16 @@ function BomRegistration({ user }) {
                             {CALC_COLS.map((label) => (
                               <th key={label} className={th}>{label}</th>
                             ))}
+                            {poNos.map((po) => (
+                              <th key={po} className={thPo} title={`Order qty on ${po}`}>{po}</th>
+                            ))}
                             {canEdit ? <th className={th} /> : null}
                           </tr>
                         </thead>
                         <tbody>
                           {items.length === 0 ? (
                             <tr>
-                              <td colSpan={COLS.length + CALC_COLS.length + 1 + (canEdit ? 1 : 0)} className="border border-zinc-300 px-3 py-1 text-xs text-zinc-500">
+                              <td colSpan={COLS.length + CALC_COLS.length + 1 + poNos.length + (canEdit ? 1 : 0)} className="border border-zinc-300 px-3 py-1 text-xs text-zinc-500">
                                 <span className="sticky left-3">No {cat} rows.{canEdit ? ' Add a row or paste cells from Excel.' : ''}</span>
                               </td>
                             </tr>
@@ -514,6 +705,20 @@ function BomRegistration({ user }) {
                                 <tr key={row.rowId || `new-${i}`}>
                                   <td className="border border-zinc-300 bg-zinc-100 text-center text-[11px] tabular-nums text-zinc-500">{r + 1}</td>
                                   {COLS.map((c, k) => {
+                                    if (c.auto) {
+                                      return (
+                                        <td key={c.key} className={td}>
+                                          <input
+                                            value={autoValue(c.key)}
+                                            readOnly
+                                            tabIndex={-1}
+                                            aria-label={`${c.label} ${cat} row ${r + 1} (from the selected style)`}
+                                            title="Filled automatically from the selected style"
+                                            className={autoCell}
+                                          />
+                                        </td>
+                                      );
+                                    }
                                     const num = c.type === 'number';
                                     const common = {
                                       'data-cell': `${ci}-${r}-${k}`,
@@ -521,12 +726,13 @@ function BomRegistration({ user }) {
                                       value: row[c.key] ?? '',
                                       onChange: (e) => setCell(i, c.key, e.target.value),
                                       onKeyDown: (e) => onKey(e, ci, r, k),
+                                      onFocus: () => setAct(`${ci}-${r}-${k}`),
                                       // supplier and unit are frozen once the material is on a PO
                                       disabled: !canEdit || (locked && (c.key === 'supplier' || c.key === 'unit')),
                                       className: `${cell} ${num ? 'text-right tabular-nums' : ''}`,
                                     };
                                     return (
-                                      <td key={c.key} className={td}>
+                                      <td key={c.key} className={`${td} relative`}>
                                         {c.type === 'select' ? (
                                           <select {...common}>
                                             <option value="" />
@@ -535,12 +741,25 @@ function BomRegistration({ user }) {
                                         ) : (
                                           <input {...common} type={num ? 'number' : 'text'} min={num ? 0 : undefined} max={num ? c.max : undefined} step={num ? 'any' : undefined} onPaste={(e) => onPaste(e, cat, r, k)} />
                                         )}
+                                        {canEdit && act === `${ci}-${r}-${k}` ? (
+                                          <span onPointerDown={(e) => startFill(e, ci, cat, r, k)} title="Drag down to fill" className="absolute -bottom-0.5 -right-0.5 z-10 h-2 w-2 cursor-crosshair bg-teal-700" />
+                                        ) : null}
                                       </td>
                                     );
                                   })}
                                   <td className={`${calcCell} font-semibold text-zinc-900`}>{fmtQty(required)}</td>
                                   <td className={`${calcCell} text-zinc-700`}>{fmtQty(ordered)}</td>
                                   <td className={`${calcCell} font-semibold ${remaining < 0 ? 'text-red-700' : 'text-teal-800'}`}>{fmtQty(remaining)}</td>
+                                  {poNos.map((po) => {
+                                    const hit = (row.pos || []).find((p) => p.poNo === po);
+                                    return hit ? (
+                                      <td key={po} className={`${calcCell} font-semibold text-teal-800`} title={`${po}: ${fmtQty(hit.qty)} ${row.unit || ''}`}>
+                                        {fmtQty(hit.qty)}
+                                      </td>
+                                    ) : (
+                                      <td key={po} className={`${calcCell} text-center text-zinc-400`}>-</td>
+                                    );
+                                  })}
                                   {canEdit ? (
                                     <td className={td}>
                                       <button
@@ -565,7 +784,7 @@ function BomRegistration({ user }) {
                   );
                 })}
               </div>
-            </div>
+            </HScroll>
           )}
         </>
       )}

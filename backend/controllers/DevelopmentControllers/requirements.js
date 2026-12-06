@@ -6,6 +6,7 @@
  *   Required Qty  = Consumption x Sample qty x (1 + Wastage% / 100)
  *   Ordered Qty   = sum of that BOM row's qty on all ACTIVE purchase orders
  *   Remaining Qty = Required Qty - Ordered Qty
+ *   pos           = the same Ordered Qty split by PO: [{ poNo, qty }] (ACTIVE POs only)
  *
  * One BOM belongs to ONE style record (style no + model code + season), so
  * "Sample qty" is simply the orderQty of that style record. Colors are not part
@@ -54,6 +55,26 @@ async function orderedByRow(rowIds) {
   return new Map(agg.map((a) => [a._id, round3(a.qty)]));
 }
 
+/** rowId -> [{ poNo, qty }] on active POs, sorted by PO no. Its sum equals orderedByRow. */
+async function poBreakdownByRow(rowIds) {
+  const ids = rowIds.filter(Boolean);
+  if (!ids.length) return new Map();
+  const agg = await PurchaseOrder.aggregate([
+    { $match: { status: 'Active', 'lines.rowId': { $in: ids } } },
+    { $unwind: '$lines' },
+    { $match: { 'lines.rowId': { $in: ids } } },
+    { $group: { _id: { rowId: '$lines.rowId', poNo: '$poNo' }, qty: { $sum: '$lines.qty' } } },
+    { $sort: { '_id.poNo': 1 } },
+  ]);
+  const map = new Map();
+  for (const a of agg) {
+    const list = map.get(a._id.rowId) || [];
+    list.push({ poNo: a._id.poNo, qty: round3(a.qty) });
+    map.set(a._id.rowId, list);
+  }
+  return map;
+}
+
 /**
  * What is attached to a style record?
  *  - hasBom / bomRows: its BOM
@@ -82,18 +103,19 @@ async function ensureRowIds(doc) {
   return doc;
 }
 
-/** Adds orderQty (sample qty), and requiredQty / orderedQty / remainingQty to each row of a plain BOM object. */
+/** Adds orderQty (sample qty), and requiredQty / orderedQty / remainingQty / pos to each row of a plain BOM object. */
 async function withCalcs(bom) {
   const key = { styleNo: norm(bom.styleNo), modelCode: norm(bom.modelCode), season: norm(bom.season) };
   const totals = await styleTotals(key);
   const orderQty = totals.get(keyOf(key.styleNo, key.modelCode, key.season))?.orderQty || 0;
-  const ordered = await orderedByRow(bom.rows.map((r) => r.rowId));
+  const rowIds = bom.rows.map((r) => r.rowId);
+  const [ordered, breakdown] = await Promise.all([orderedByRow(rowIds), poBreakdownByRow(rowIds)]);
   const rows = bom.rows.map((r) => {
     const requiredQty = calcRequired(r, orderQty);
     const orderedQty = ordered.get(r.rowId) || 0;
-    return { ...r, requiredQty, orderedQty, remainingQty: round3(requiredQty - orderedQty) };
+    return { ...r, requiredQty, orderedQty, remainingQty: round3(requiredQty - orderedQty), pos: breakdown.get(r.rowId) || [] };
   });
   return { ...bom, orderQty, rows };
 }
 
-module.exports = { norm, round3, keyOf, fmtList, calcRequired, styleTotals, orderedByRow, usageOf, ensureRowIds, withCalcs };
+module.exports = { norm, round3, keyOf, fmtList, calcRequired, styleTotals, orderedByRow, poBreakdownByRow, usageOf, ensureRowIds, withCalcs };
