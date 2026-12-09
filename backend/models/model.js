@@ -56,7 +56,7 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  *
  * Every Mongoose model of the project is defined in this single file.
  *
- * Current schema: FOUR collections.
+ * Current schema: FIVE collections.
  *
  * 1) users
  * --------
@@ -136,6 +136,37 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * document. Lines are embedded: no $lookup needed.
  * "Ordered qty" is never stored; it is summed from the lines of Active POs.
  * Cancelled POs still block deleting a style / BOM until the PO is deleted.
+ *
+ * 5) sales-Styles  (Style List + Booking / BOM Management + CAD)
+ * ---------------------------------------------------------------
+ * _id             ObjectId (sent to the browser as `id`)
+ * customer, brandName, seasonType, year
+ * season          combined label, e.g. "SS 2026" (stored upper-case)
+ * registeredBy    embedded { userId, username }, set by the server
+ * styleNo         stored upper-case
+ * description     style / product description
+ * modelCode       stored upper-case
+ * colorName, productType
+ * totalOrderQty   Total Order Quantity / CPT Booked Quantity
+ * fob             FOB per piece (USD)
+ * byDate          By date / release date
+ * selectionQty, componentStockQty, fgStockQty (the last two are optional)
+ * supplyMethod    'CPT MAX' | 'MTS' | 'MTO' | 'FULL LEADTIME' | 'Other'
+ * supplyMethodOther  manual name, only when supplyMethod = 'Other'
+ * sizes           optional embedded array of { size, qty }
+ * image           public path of the uploaded image
+ * boms            embedded array, several BOMs per style, each one:
+ *                 { _id (sent as bomId), bomNo (e.g. BOM-123-SS-2026-01),
+ *                   qty, status ('Sales' | 'CAD' | 'Sales Review'),
+ *                   rows (material rows + unitPrice + consumption),
+ *                   registeredBy, sentToCadAt, cadCompletedAt, cadBy }
+ * createdAt
+ *
+ * Mongo collection name: 'sales-Styles' (model name: SalesStyle).
+ * A style is identified by styleNo + modelCode + season.
+ * BOMs are embedded because they always belong to one style; several BOMs of
+ * the same style are allowed, each with its own bomNo and quantity.
+ * Total FOB and Total Price are never stored; they are calculated when read.
  */
 
 const { Schema, model, models } = require('mongoose');
@@ -333,11 +364,90 @@ const purchaseOrderSchema = new Schema(
 purchaseOrderSchema.index({ 'lines.rowId': 1 });
 purchaseOrderSchema.index({ 'lines.styleNo': 1, 'lines.modelCode': 1, 'lines.season': 1 });
 
+/* ------------------------------------------------------------------ */
+/* sales-Styles (Style List, Booking / BOM, CAD)                       */
+/* ------------------------------------------------------------------ */
+
+const salesBomRowSchema = new Schema(
+  {
+    rowId: { type: String, trim: true, default: '' },
+    category: { type: String, required: true, enum: ['Fabric', 'Accessories', 'Print & Embroidery', 'Packing', 'Others'] },
+    materialName: { type: String, required: true, trim: true, maxlength: 120 },
+    materialModelCode: { type: String, trim: true, default: '', maxlength: 80 },
+    materialDescription: { type: String, trim: true, default: '', maxlength: 300 },
+    articleCode: { type: String, trim: true, default: '', maxlength: 80 },
+    materialColorName: { type: String, trim: true, default: '', maxlength: 80 },
+    cuttableWidth: { type: String, trim: true, default: '', maxlength: 40 },
+    size: { type: String, trim: true, default: '', maxlength: 60 },
+    unit: { type: String, required: true, trim: true, maxlength: 20 },
+    supplier: { type: String, trim: true, default: '', maxlength: 120 },
+    countryOrigin: { type: String, trim: true, default: '', maxlength: 60 },
+    unitPrice: { type: Number, min: 0, default: 0 }, // entered by Sales
+    consumption: { type: Number, min: 0, default: 0 }, // entered by CAD, per piece
+  },
+  { _id: false }
+);
+
+const salesBomSchema = new Schema(
+  {
+    bomNo: { type: String, required: true, trim: true, maxlength: 60 },
+    qty: { type: Number, required: true, min: 1 },
+    status: { type: String, enum: ['Sales', 'CAD', 'Sales Review'], default: 'Sales' },
+    rows: { type: [salesBomRowSchema], default: [] },
+    registeredBy: { type: registeredBySchema, required: true },
+    sentToCadAt: { type: Date, default: null },
+    cadCompletedAt: { type: Date, default: null },
+    cadBy: { type: registeredBySchema, default: null },
+  },
+  { minimize: false }
+);
+
+const salesStyleSchema = new Schema(
+  {
+    customer: { type: String, required: true, trim: true, maxlength: 80 },
+    brandName: { type: String, required: true, trim: true, maxlength: 80 },
+    season: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    seasonType: { type: String, required: true, trim: true, maxlength: 40 },
+    year: { type: String, required: true, trim: true, maxlength: 4 },
+    registeredBy: { type: registeredBySchema, required: true },
+    styleNo: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    description: { type: String, trim: true, default: '', maxlength: 500 },
+    modelCode: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    colorName: { type: String, required: true, trim: true, maxlength: 80 },
+    productType: { type: String, required: true, trim: true, maxlength: 60 },
+    totalOrderQty: { type: Number, required: true, min: 1 },
+    fob: { type: Number, required: true, min: 0 },
+    byDate: { type: Date, required: true },
+    selectionQty: { type: Number, min: 0, default: 0 },
+    componentStockQty: { type: Number, min: 0, default: null },
+    fgStockQty: { type: Number, min: 0, default: null },
+    supplyMethod: {
+      type: String,
+      required: true,
+      enum: ['CPT MAX', 'MTS', 'MTO', 'FULL LEADTIME', 'Other'],
+    },
+    supplyMethodOther: { type: String, trim: true, default: '', maxlength: 80 },
+    sizes: { type: [sizeSchema], default: [] },
+    image: { type: String, default: null },
+    boms: { type: [salesBomSchema], default: [] },
+  },
+  {
+    timestamps: { createdAt: 'createdAt', updatedAt: false },
+    collection: 'sales-Styles',
+    versionKey: false,
+    minimize: false,
+  }
+);
+
+// Same rule as the R&D styles: color is not part of the key.
+salesStyleSchema.index({ styleNo: 1, modelCode: 1, season: 1 }, { unique: true });
+
 module.exports = {
   User: models.User || model('User', userSchema),
   Style: models.Style || model('Style', styleSchema),
   DevelopmentBom: models.DevelopmentBom || model('DevelopmentBom', developmentBomSchema),
   PurchaseOrder: models.PurchaseOrder || model('PurchaseOrder', purchaseOrderSchema),
+  SalesStyle: models.SalesStyle || model('SalesStyle', salesStyleSchema),
   userSchema,
   workSchema,
   styleSchema,
@@ -346,4 +456,7 @@ module.exports = {
   developmentBomSchema,
   purchaseOrderSchema,
   poLineSchema,
+  salesBomRowSchema,
+  salesBomSchema,
+  salesStyleSchema,
 };

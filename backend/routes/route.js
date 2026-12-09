@@ -12,6 +12,9 @@ const adminController = require('../controllers/userControllers/adminController'
 const styleController = require('../controllers/DevelopmentControllers/styleController');
 const bomController = require('../controllers/DevelopmentControllers/bomController');
 const poController = require('../controllers/DevelopmentControllers/poController');
+const salesStyleController = require('../controllers/SalesController/salesStyleController');
+const bookingBomController = require('../controllers/SalesController/bookingBomController');
+const cadController = require('../controllers/CadController/cadController');
 const { authMiddleware, adminMiddleware } = require('../middleware/authMiddleware');
 
 const router = express.Router();
@@ -50,5 +53,26 @@ router.post('/po', authMiddleware, poController.createPo);
 router.patch('/po/:id/cancel', authMiddleware, poController.cancelPo);
 // Delete: removes the whole PO with all its lines (creator or admin).
 router.delete('/po/:id', authMiddleware, poController.deletePo);
+
+// ---- Sales: Style List (any signed-in user) ----
+// '/sales/styles/...' must stay above any future '/sales/styles/:id' GET route.
+router.get('/sales/styles', authMiddleware, salesStyleController.listSalesStyles);
+router.post('/sales/styles', authMiddleware, salesStyleController.uploadStyleImage, salesStyleController.createStyle);
+router.patch('/sales/styles/:id', authMiddleware, salesStyleController.uploadStyleImage, salesStyleController.updateStyle);
+router.delete('/sales/styles/:id', authMiddleware, salesStyleController.deleteStyle);
+
+// ---- Sales: Booking / BOM Management (several BOMs per style; needs express.json()) ----
+router.get('/sales/booking', authMiddleware, bookingBomController.listBookingStyles);
+router.post('/sales/boms', authMiddleware, bookingBomController.createBom);
+router.put('/sales/boms/:bomId', authMiddleware, bookingBomController.saveBom);
+// CAD Proceed: sends the selected BOM to the CAD page.
+router.patch('/sales/boms/:bomId/cad', authMiddleware, bookingBomController.sendBomToCad);
+router.delete('/sales/boms/:bomId', authMiddleware, bookingBomController.deleteBom);
+
+// ---- CAD: consumption entry and hand-over to Sales ----
+router.get('/cad/boms', authMiddleware, cadController.listCadBoms);
+router.put('/cad/boms/:bomId', authMiddleware, cadController.saveConsumption);
+// Proceed to Sales: status 'CAD' -> 'Sales Review'.
+router.patch('/cad/boms/:bomId/proceed', authMiddleware, cadController.proceedToSales);
 
 module.exports = router;

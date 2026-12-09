@@ -1,0 +1,235 @@
+/**
+ * backend/controllers/SalesController/bookingBomController.js
+ *
+ * Booking / BOM Management of the Sales team.
+ *
+ * Every registered Sales style appears here with all its information.
+ * One style can have several BOMs. Each BOM has its own BOM number and its own
+ * quantity, for example:
+ *   BOM-123-SS-2026-01  100,000 pcs
+ *   BOM-123-SS-2026-02  130,000 pcs
+ *   BOM-123-SS-2026-03   20,000 pcs
+ *
+ * The BOM number is made from the style no and the season, and a running number:
+ *   BOM-<style no>-<season type>-<year>-<NN>
+ *
+ * Sales adds the materials and the unit price. Consumption is NOT entered here:
+ * the CAD team enters it after "CAD Proceed".
+ *
+ * Total Price of a material row:
+ *   no consumption yet -> Unit Price x BOM qty
+ *   consumption entered -> Unit Price x Consumption x BOM qty
+ *
+ * BOM status: 'Sales' -> 'CAD' (after CAD Proceed) -> 'Sales Review' (CAD sent it back).
+ * No role check: every signed-in user can work with these records.
+ */
+
+const crypto = require('crypto');
+
+const { SalesStyle } = require('../../models/model');
+const { HttpError } = require('../userControllers/userController');
+const { round3 } = require('../DevelopmentControllers/requirements');
+
+const ROW_FIELDS = [
+  'category',
+  'materialName',
+  'materialModelCode',
+  'materialDescription',
+  'articleCode',
+  'materialColorName',
+  'cuttableWidth',
+  'size',
+  'unit',
+  'supplier',
+  'countryOrigin',
+  'unitPrice',
+];
+
+const CATEGORIES = ['Fabric', 'Accessories', 'Print & Embroidery', 'Packing', 'Others'];
+
+const money = (unitPrice, consumption, qty) => {
+  const units = Number(consumption) > 0 ? Number(consumption) * Number(qty) : Number(qty);
+  return round3((Number(unitPrice) || 0) * units);
+};
+
+/** One BOM with its rows, prices and workflow status. */
+function toBom(b) {
+  const qty = Number(b.qty) || 0;
+  const rows = (b.rows || []).map((r) => {
+    const unitPrice = Number(r.unitPrice) || 0;
+    const consumption = Number(r.consumption) || 0;
+    return { ...r, unitPrice, consumption, totalPrice: money(unitPrice, consumption, qty) };
+  });
+
+  return {
+    bomId: String(b._id),
+    bomNo: b.bomNo,
+    qty,
+    status: b.status,
+    rows,
+    totalPrice: round3(rows.reduce((n, r) => n + r.totalPrice, 0)),
+    registeredBy: b.registeredBy,
+    sentToCadAt: b.sentToCadAt,
+    cadCompletedAt: b.cadCompletedAt,
+    cadBy: b.cadBy,
+  };
+}
+
+/** Style + calculated Total FOB + every BOM with its rows. */
+function toStyle(doc) {
+  const { _id, boms = [], ...rest } = doc;
+  return {
+    id: String(_id),
+    ...rest,
+    totalFob: round3((Number(doc.totalOrderQty) || 0) * (Number(doc.fob) || 0)),
+    boms: boms.map(toBom),
+  };
+}
+
+/** BOM-<style no>-<season type>-<year>-<NN>, the next free running number of this style. */
+function nextBomNo(style) {
+  const seasonKey = String(style.season || '').trim().toUpperCase().replace(/\s+/g, '-');
+  const base = `BOM-${String(style.styleNo || '').trim().toUpperCase()}-${seasonKey}`;
+  let max = 0;
+  for (const b of style.boms) {
+    if (!String(b.bomNo || '').startsWith(`${base}-`)) continue;
+    const n = Number(String(b.bomNo).slice(base.length + 1));
+    if (Number.isInteger(n) && n > max) max = n;
+  }
+  return `${base}-${String(max + 1).padStart(2, '0')}`;
+}
+
+/** Loads the style that owns the BOM. */
+async function findBom(bomId) {
+  if (!SalesStyle.base.isValidObjectId(bomId)) throw new HttpError(404, 'BOM not found.');
+  const style = await SalesStyle.findOne({ 'boms._id': bomId });
+  if (!style) throw new HttpError(404, 'BOM not found.');
+  return { style, bom: style.boms.id(bomId) };
+}
+
+/** GET /api/sales/booking  — every style, with all its information and BOMs. */
+async function listBookingStyles(req, res, next) {
+  try {
+    const styles = await SalesStyle.find().sort({ createdAt: -1 }).lean();
+    res.json({ styles: styles.map(toStyle) });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** POST /api/sales/boms  { styleId, qty } */
+async function createBom(req, res, next) {
+  try {
+    const { styleId } = req.body || {};
+    if (!SalesStyle.base.isValidObjectId(styleId)) throw new HttpError(404, 'Style not found.');
+
+    const qty = Number(req.body.qty);
+    if (!Number.isFinite(qty) || qty < 1) throw new HttpError(400, 'BOM quantity must be at least 1.');
+
+    const style = await SalesStyle.findById(styleId);
+    if (!style) throw new HttpError(404, 'Style not found.');
+
+    style.boms.push({
+      bomNo: nextBomNo(style),
+      qty: Math.round(qty),
+      status: 'Sales',
+      rows: [],
+      registeredBy: { userId: req.currentUser._id, username: req.currentUser.username },
+    });
+    await style.save();
+
+    const bom = style.boms[style.boms.length - 1];
+    res.status(201).json({ bom: toBom(bom.toObject()) });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** Reads and checks the material rows sent by the browser. Keeps the CAD consumption of known rows. */
+function readRows(body, oldRows) {
+  if (!Array.isArray(body.rows)) throw new HttpError(400, 'Invalid BOM data.');
+
+  const old = oldRows.map((r) => (typeof r.toObject === 'function' ? r.toObject() : r));
+  const known = new Set(old.filter((r) => r.rowId).map((r) => r.rowId));
+  const seen = new Set();
+
+  return body.rows.map((r, i) => {
+    const clean = Object.fromEntries(ROW_FIELDS.map((k) => [k, r[k]]));
+
+    if (!CATEGORIES.includes(clean.category)) throw new HttpError(400, `Row ${i + 1}: category is not valid.`);
+    if (!String(clean.materialName || '').trim()) throw new HttpError(400, `Row ${i + 1}: material name is required.`);
+    if (!String(clean.unit || '').trim()) throw new HttpError(400, `Row ${i + 1}: unit is required.`);
+
+    const price = Number(clean.unitPrice);
+    if (Number.isNaN(price) || price < 0) throw new HttpError(400, `Row ${i + 1}: unit price cannot be negative.`);
+    clean.unitPrice = price || 0;
+
+    const keep = r.rowId && known.has(r.rowId) && !seen.has(r.rowId);
+    clean.rowId = keep ? r.rowId : crypto.randomUUID();
+    seen.add(clean.rowId);
+
+    // Consumption belongs to CAD. Sales cannot write it.
+    clean.consumption = keep ? Number(old.find((o) => o.rowId === r.rowId)?.consumption) || 0 : 0;
+
+    return clean;
+  });
+}
+
+/** PUT /api/sales/boms/:bomId  { rows } */
+async function saveBom(req, res, next) {
+  try {
+    const { style, bom } = await findBom(req.params.bomId);
+
+    if (bom.status === 'CAD') {
+      throw new HttpError(409, 'This BOM is with CAD, so it cannot be edited. Wait until CAD sends it back.');
+    }
+
+    bom.rows = readRows(req.body || {}, bom.rows);
+    await style.save();
+
+    res.json({ bom: toBom(bom.toObject()) });
+  } catch (error) {
+    if (error.name === 'ValidationError') return next(new HttpError(400, Object.values(error.errors)[0].message));
+    next(error);
+  }
+}
+
+/** PATCH /api/sales/boms/:bomId/cad  — the "CAD Proceed" button. */
+async function sendBomToCad(req, res, next) {
+  try {
+    const { style, bom } = await findBom(req.params.bomId);
+
+    if (bom.status === 'CAD') throw new HttpError(409, 'This BOM is already with CAD.');
+    if (!bom.rows.length) throw new HttpError(400, 'Add at least one material before you send the BOM to CAD.');
+
+    bom.status = 'CAD';
+    bom.sentToCadAt = new Date();
+    bom.cadCompletedAt = null;
+    bom.cadBy = null;
+    await style.save();
+
+    res.json({ bom: toBom(bom.toObject()) });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** DELETE /api/sales/boms/:bomId */
+async function deleteBom(req, res, next) {
+  try {
+    const { style, bom } = await findBom(req.params.bomId);
+
+    if (bom.status === 'CAD') {
+      throw new HttpError(409, 'This BOM is with CAD, so it cannot be deleted. Wait until CAD sends it back.');
+    }
+
+    await bom.deleteOne();
+    await style.save();
+
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = { listBookingStyles, createBom, saveBom, sendBomToCad, deleteBom };

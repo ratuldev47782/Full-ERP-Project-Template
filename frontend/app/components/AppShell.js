@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { ClipboardList, FlaskConical, Home, Loader2, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Users, X ,ArrowDownUp} from 'lucide-react';
+import { ClipboardList, FlaskConical, Home, Loader2, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Ruler, Tag, Users, X ,ArrowDownUp} from 'lucide-react';
 
 /* The font is applied once in app/layout.js, so it is not repeated here. */
 
@@ -27,6 +27,15 @@ const DEVELOPMENT_LINKS = [
   { href: '/bom-registration', label: 'Development BOM', icon: ClipboardList },
   { href: '/puechase-order', label: 'Material POs', icon: ArrowDownUp }
 ];
+
+// Sales pages: Style List, then the Booking / BOM Management page.
+const SALES_LINKS = [
+  { href: '/sales-style-list', label: 'Style List', icon: Tag },
+  { href: '/booking-bom', label: 'Booking / BOM', icon: ClipboardList },
+];
+
+// CAD page: the BOMs that Sales sent with "CAD Proceed".
+const CAD_LINKS = [{ href: '/cad-bom', label: 'CAD BOM', icon: Ruler }];
 
 // Pinned to the bottom of the sidebar and hidden for everyone whose role is not Admin.
 const ADMIN_LINKS = [{ href: '/users', label: 'Manage users', icon: Users }];
@@ -148,6 +157,20 @@ function Sidebar({ user, isAdmin, onSignOut, signingOut, collapsed, onToggle, op
               Development Pages
             </p>
             {DEVELOPMENT_LINKS.map(renderLink)}
+          </nav>
+
+          <nav className="mt-4 space-y-1 border-t border-zinc-200 pt-3" aria-labelledby="sales-pages-label">
+            <p id="sales-pages-label" className={`px-3 pb-1 text-xs font-medium text-zinc-500 ${hideWhenCollapsed}`}>
+              Sales Pages
+            </p>
+            {SALES_LINKS.map(renderLink)}
+          </nav>
+
+          <nav className="mt-4 space-y-1 border-t border-zinc-200 pt-3" aria-labelledby="cad-pages-label">
+            <p id="cad-pages-label" className={`px-3 pb-1 text-xs font-medium text-zinc-500 ${hideWhenCollapsed}`}>
+              CAD Pages
+            </p>
+            {CAD_LINKS.map(renderLink)}
           </nav>
         </div>
 
