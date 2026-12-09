@@ -20,6 +20,11 @@
  *   no consumption yet -> Unit Price x BOM qty
  *   consumption entered -> Unit Price x Consumption x BOM qty
  *
+ * Required Qty  = Consumption x BOM qty x (1 + Wastage % / 100)
+ * Ordered Qty   = qty of this row on ACTIVE purchase orders (0 when it has none)
+ * Remaining Qty = Required Qty - Ordered Qty
+ * None of these is stored; they are calculated when the data is read.
+ *
  * BOM status: 'Sales' -> 'CAD' (after CAD Proceed) -> 'Sales Review' (CAD sent it back).
  * No role check: every signed-in user can work with these records.
  */
@@ -28,7 +33,7 @@ const crypto = require('crypto');
 
 const { SalesStyle } = require('../../models/model');
 const { HttpError } = require('../userControllers/userController');
-const { round3 } = require('../DevelopmentControllers/requirements');
+const { round3, orderedByRow } = require('../DevelopmentControllers/requirements');
 
 const ROW_FIELDS = [
   'category',
@@ -43,6 +48,7 @@ const ROW_FIELDS = [
   'supplier',
   'countryOrigin',
   'unitPrice',
+  'wastage',
 ];
 
 const CATEGORIES = ['Fabric', 'Accessories', 'Print & Embroidery', 'Packing', 'Others'];
@@ -52,13 +58,25 @@ const money = (unitPrice, consumption, qty) => {
   return round3((Number(unitPrice) || 0) * units);
 };
 
-/** One BOM with its rows, prices and workflow status. */
-function toBom(b) {
+/** One BOM with its rows, prices, quantities and workflow status. `ordered` is rowId -> ordered qty. */
+function toBom(b, ordered = new Map()) {
   const qty = Number(b.qty) || 0;
   const rows = (b.rows || []).map((r) => {
     const unitPrice = Number(r.unitPrice) || 0;
     const consumption = Number(r.consumption) || 0;
-    return { ...r, unitPrice, consumption, totalPrice: money(unitPrice, consumption, qty) };
+    const wastage = Number(r.wastage) || 0;
+    const requiredQty = round3(consumption * qty * (1 + wastage / 100));
+    const orderedQty = ordered.get(r.rowId) || 0;
+    return {
+      ...r,
+      unitPrice,
+      consumption,
+      wastage,
+      requiredQty,
+      orderedQty,
+      remainingQty: round3(requiredQty - orderedQty),
+      totalPrice: money(unitPrice, consumption, qty),
+    };
   });
 
   return {
@@ -75,14 +93,27 @@ function toBom(b) {
   };
 }
 
+/** Ordered qty of every row of this BOM, from the active purchase orders. */
+async function orderedOf(boms) {
+  const ids = boms.flatMap((b) => (b.rows || []).map((r) => r.rowId));
+  return orderedByRow(ids);
+}
+
+/** One BOM with its calculated quantities. */
+async function bomWithCalcs(b) {
+  const plain = typeof b.toObject === 'function' ? b.toObject() : b;
+  return toBom(plain, await orderedOf([plain]));
+}
+
 /** Style + calculated Total FOB + every BOM with its rows. */
-function toStyle(doc) {
+async function toStyle(doc) {
   const { _id, boms = [], ...rest } = doc;
+  const ordered = await orderedOf(boms);
   return {
     id: String(_id),
     ...rest,
     totalFob: round3((Number(doc.totalOrderQty) || 0) * (Number(doc.fob) || 0)),
-    boms: boms.map(toBom),
+    boms: boms.map((b) => toBom(b, ordered)),
   };
 }
 
@@ -111,7 +142,7 @@ async function findBom(bomId) {
 async function listBookingStyles(req, res, next) {
   try {
     const styles = await SalesStyle.find().sort({ createdAt: -1 }).lean();
-    res.json({ styles: styles.map(toStyle) });
+    res.json({ styles: await Promise.all(styles.map(toStyle)) });
   } catch (error) {
     next(error);
   }
@@ -139,7 +170,7 @@ async function createBom(req, res, next) {
     await style.save();
 
     const bom = style.boms[style.boms.length - 1];
-    res.status(201).json({ bom: toBom(bom.toObject()) });
+    res.status(201).json({ bom: await bomWithCalcs(bom) });
   } catch (error) {
     next(error);
   }
@@ -164,6 +195,12 @@ function readRows(body, oldRows) {
     if (Number.isNaN(price) || price < 0) throw new HttpError(400, `Row ${i + 1}: unit price cannot be negative.`);
     clean.unitPrice = price || 0;
 
+    const wastage = Number(clean.wastage);
+    if (Number.isNaN(wastage) || wastage < 0 || wastage > 100) {
+      throw new HttpError(400, `Row ${i + 1}: wastage % must be between 0 and 100.`);
+    }
+    clean.wastage = wastage || 0;
+
     const keep = r.rowId && known.has(r.rowId) && !seen.has(r.rowId);
     clean.rowId = keep ? r.rowId : crypto.randomUUID();
     seen.add(clean.rowId);
@@ -187,7 +224,7 @@ async function saveBom(req, res, next) {
     bom.rows = readRows(req.body || {}, bom.rows);
     await style.save();
 
-    res.json({ bom: toBom(bom.toObject()) });
+    res.json({ bom: await bomWithCalcs(bom) });
   } catch (error) {
     if (error.name === 'ValidationError') return next(new HttpError(400, Object.values(error.errors)[0].message));
     next(error);
@@ -208,7 +245,7 @@ async function sendBomToCad(req, res, next) {
     bom.cadBy = null;
     await style.save();
 
-    res.json({ bom: toBom(bom.toObject()) });
+    res.json({ bom: await bomWithCalcs(bom) });
   } catch (error) {
     next(error);
   }

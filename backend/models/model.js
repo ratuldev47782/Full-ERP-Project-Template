@@ -384,6 +384,7 @@ const salesBomRowSchema = new Schema(
     countryOrigin: { type: String, trim: true, default: '', maxlength: 60 },
     unitPrice: { type: Number, min: 0, default: 0 }, // entered by Sales
     consumption: { type: Number, min: 0, default: 0 }, // entered by CAD, per piece
+    wastage: { type: Number, min: 0, max: 100, default: 0 }, // %
   },
   { _id: false }
 );

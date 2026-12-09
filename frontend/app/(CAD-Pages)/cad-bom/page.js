@@ -31,6 +31,30 @@ const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
 
 const priceOf = (row, qty) => (Number(row.unitPrice) || 0) * (Number(row.consumption) || 0) * qty;
 
+const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
+
+/** Required Qty = Consumption x BOM qty x (1 + Wastage % / 100). */
+const requiredOf = (row, qty) => round3((Number(row.consumption) || 0) * qty * (1 + (Number(row.wastage) || 0) / 100));
+
+// Read-only columns before the consumption, and after the wastage.
+const READ_COLS = [
+  { label: 'Style', w: 100, get: (row, bom) => bom.style.styleNo },
+  { label: 'Model', w: 110, get: (row, bom) => bom.style.modelCode },
+  { label: 'Material Name', w: 190, get: (row) => row.materialName },
+  { label: 'Material Model Code', w: 150, get: (row) => row.materialModelCode },
+  { label: 'Material Description', w: 210, get: (row) => row.materialDescription },
+  { label: 'Article Code', w: 110, get: (row) => row.articleCode },
+  { label: 'Material Color Name', w: 140, get: (row) => row.materialColorName },
+  { label: 'Cuttable Width', w: 110, get: (row) => row.cuttableWidth },
+];
+
+const AFTER_COLS = [
+  { label: 'Size', w: 90, get: (row) => row.size },
+  { label: 'Unit', w: 90, get: (row) => row.unit },
+  { label: 'Supplier', w: 140, get: (row) => row.supplier },
+  { label: 'Country Origin', w: 120, get: (row) => row.countryOrigin },
+];
+
 function Field({ label, value }) {
   return (
     <div className="min-w-0">
@@ -104,6 +128,11 @@ function CadBom({ user }) {
     setDirty(true);
   };
 
+  const setWastage = (i, value) => {
+    setRows((rs) => rs.map((r, idx) => (idx === i ? { ...r, wastage: value } : r)));
+    setDirty(true);
+  };
+
   /* ---------- save consumption ---------- */
   const save = async () => {
     if (!bom) return;
@@ -116,7 +145,13 @@ function CadBom({ user }) {
       const res = await fetch(`${API}/cad/boms/${bom.bomId}`, {
         method: 'PUT',
         headers: { ...authHeaders(user), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows: rows.map((r) => ({ rowId: r.rowId, consumption: Number(r.consumption) || 0 })) }),
+        body: JSON.stringify({
+          rows: rows.map((r) => ({
+            rowId: r.rowId,
+            consumption: Number(r.consumption) || 0,
+            wastage: Number(r.wastage) || 0,
+          })),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not save the consumption.');
@@ -159,7 +194,15 @@ function CadBom({ user }) {
     }
   };
 
-  const tableWidth = 40 + 200 + 150 + 140 + 90 + 110 + 110 + 120 + 110;
+  const tableWidth =
+    40 +
+    READ_COLS.reduce((n, c) => n + c.w, 0) +
+    120 + // consumption
+    90 + // wastage
+    AFTER_COLS.reduce((n, c) => n + c.w, 0) +
+    330 + // required, ordered, remaining
+    110 + // unit price
+    110; // total price
 
   return (
     <div className="text-zinc-900">
@@ -313,53 +356,94 @@ function CadBom({ user }) {
                     <table className="table-fixed border-collapse" style={{ width: tableWidth }}>
                       <colgroup>
                         <col style={{ width: 40 }} />
-                        <col style={{ width: 200 }} />
-                        <col style={{ width: 150 }} />
-                        <col style={{ width: 140 }} />
-                        <col style={{ width: 90 }} />
-                        <col style={{ width: 110 }} />
-                        <col style={{ width: 110 }} />
+                        {READ_COLS.map((c) => (
+                          <col key={c.label} style={{ width: c.w }} />
+                        ))}
                         <col style={{ width: 120 }} />
+                        <col style={{ width: 90 }} />
+                        {AFTER_COLS.map((c) => (
+                          <col key={c.label} style={{ width: c.w }} />
+                        ))}
+                        <col style={{ width: 110 }} />
+                        <col style={{ width: 110 }} />
+                        <col style={{ width: 110 }} />
+                        <col style={{ width: 110 }} />
                         <col style={{ width: 110 }} />
                       </colgroup>
                       <thead>
                         <tr>
                           <th className={th}>SL</th>
-                          <th className={th}>Material Name</th>
-                          <th className={th}>Article Code</th>
-                          <th className={th}>Material Color</th>
-                          <th className={th}>Unit</th>
-                          <th className={`${th} bg-teal-50 text-right text-teal-800`}>Unit Price ($)</th>
+                          {READ_COLS.map((c) => (
+                            <th key={c.label} className={th}>
+                              {c.label}
+                            </th>
+                          ))}
                           <th className={`${th} bg-amber-50 text-right text-amber-800`}>Consumption (per pc) *</th>
+                          <th className={`${th} bg-amber-50 text-right text-amber-800`}>Wastage %</th>
+                          {AFTER_COLS.map((c) => (
+                            <th key={c.label} className={th}>
+                              {c.label}
+                            </th>
+                          ))}
+                          <th className={`${th} text-right`}>Required Qty</th>
+                          <th className={`${th} text-right`}>Ordered Qty</th>
+                          <th className={`${th} text-right`}>Remaining Qty</th>
+                          <th className={`${th} bg-teal-50 text-right text-teal-800`}>Unit Price ($)</th>
                           <th className={`${th} bg-teal-50 text-right text-teal-800`}>Total Price ($)</th>
-                          <th className={th}>Supplier</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {items.map(({ row, i }, r) => (
-                          <tr key={row.rowId || `row-${i}`}>
-                            <td className="border border-zinc-300 bg-zinc-100 text-center text-[11px] tabular-nums text-zinc-500">{r + 1}</td>
-                            <td className={ro}>{row.materialName}</td>
-                            <td className={ro}>{row.articleCode || '—'}</td>
-                            <td className={ro}>{row.materialColorName || '—'}</td>
-                            <td className={ro}>{row.unit}</td>
-                            <td className={`${ro} bg-teal-50 text-right tabular-nums`}>{fmtMoney(row.unitPrice)}</td>
-                            <td className={`${td} ${Number(row.consumption) > 0 ? '' : 'bg-amber-50'}`}>
-                              <input
-                                type="number"
-                                min={0}
-                                step="any"
-                                value={row.consumption ?? ''}
-                                onChange={(e) => setConsumption(i, e.target.value)}
-                                placeholder="0"
-                                aria-label={`Consumption of ${row.materialName}`}
-                                className={`${cell} text-right tabular-nums`}
-                              />
-                            </td>
-                            <td className={`${calcCell} font-semibold text-teal-800`}>{fmtMoney(priceOf(row, qty))}</td>
-                            <td className={ro}>{row.supplier || '—'}</td>
-                          </tr>
-                        ))}
+                        {items.map(({ row, i }, r) => {
+                          const required = requiredOf(row, qty);
+                          const ordered = Number(row.orderedQty) || 0;
+                          const remaining = round3(required - ordered);
+                          return (
+                            <tr key={row.rowId || `row-${i}`}>
+                              <td className="border border-zinc-300 bg-zinc-100 text-center text-[11px] tabular-nums text-zinc-500">{r + 1}</td>
+                              {READ_COLS.map((c) => (
+                                <td key={c.label} className={ro}>
+                                  {c.get(row, bom) || '—'}
+                                </td>
+                              ))}
+                              <td className={`${td} ${Number(row.consumption) > 0 ? '' : 'bg-amber-50'}`}>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={row.consumption ?? ''}
+                                  onChange={(e) => setConsumption(i, e.target.value)}
+                                  placeholder="0"
+                                  aria-label={`Consumption of ${row.materialName}`}
+                                  className={`${cell} text-right tabular-nums`}
+                                />
+                              </td>
+                              <td className={td}>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  step="any"
+                                  value={row.wastage ?? 0}
+                                  onChange={(e) => setWastage(i, e.target.value)}
+                                  aria-label={`Wastage % of ${row.materialName}`}
+                                  className={`${cell} text-right tabular-nums`}
+                                />
+                              </td>
+                              {AFTER_COLS.map((c) => (
+                                <td key={c.label} className={ro}>
+                                  {c.get(row, bom) || '—'}
+                                </td>
+                              ))}
+                              <td className={`${calcCell} font-semibold text-zinc-900`}>{fmtQty(required)}</td>
+                              <td className={calcCell}>{fmtQty(ordered)}</td>
+                              <td className={`${calcCell} font-semibold ${remaining < 0 ? 'text-red-700' : 'text-teal-800'}`}>
+                                {fmtQty(remaining)}
+                              </td>
+                              <td className={`${ro} bg-teal-50 text-right tabular-nums`}>{fmtMoney(row.unitPrice)}</td>
+                              <td className={`${calcCell} font-semibold text-teal-800`}>{fmtMoney(priceOf(row, qty))}</td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </section>

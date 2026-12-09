@@ -3,139 +3,370 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Loader2, Plus, Save, Search, Send, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ImagePlus, Loader2, Plus, Save, Search, Send, Trash2 } from 'lucide-react';
 import AppShell, { API_URL } from '../../components/AppShell';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700/40';
-const inputCls =
-  'w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-teal-700 focus:ring-2 focus:ring-teal-700/25 disabled:bg-zinc-50 disabled:text-zinc-500';
+const inputCls = 'w-full rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/25 disabled:bg-zinc-50';
 const btn = `rounded-md border px-3 py-1 text-xs font-medium disabled:opacity-60 ${focus}`;
 const btnSecondary = `${btn} border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50`;
 const btnDanger = `${btn} border-red-300 bg-white text-red-700 hover:bg-red-50`;
 const btnPrimary = `${btn} border-teal-800 bg-teal-800 text-white hover:bg-teal-900`;
-const th = 'border border-zinc-300 bg-zinc-100 px-1.5 py-1 text-left text-[10px] font-medium text-zinc-600 whitespace-nowrap';
+const th = 'border border-zinc-300 bg-zinc-100 px-1.5 py-0.5 text-center text-[10px] font-medium text-zinc-600';
+const thPrice = 'border border-zinc-300 bg-teal-50 px-1.5 py-0.5 text-center text-[10px] font-medium text-teal-800';
 const td = 'border border-zinc-300 p-0';
-const cell = 'block h-6 w-full bg-transparent px-1.5 text-[11px] text-zinc-900 outline-none focus:bg-teal-50 focus:ring-2 focus:ring-inset focus:ring-teal-700 disabled:text-zinc-600';
-const calcCell = 'border border-zinc-300 bg-zinc-50 px-1.5 py-1 text-right text-[11px] tabular-nums whitespace-nowrap';
+const cell = 'block h-5 w-full bg-transparent px-1.5 text-[11px] text-zinc-900 outline-none focus:bg-teal-50 focus:ring-2 focus:ring-inset focus:ring-teal-700 disabled:text-zinc-700';
+const autoCell = 'block h-5 w-full cursor-default bg-zinc-50 px-1.5 text-[11px] font-medium text-zinc-700 outline-none';
+const calcCell = 'border border-zinc-300 bg-zinc-50 px-1.5 text-right text-[11px] tabular-nums';
+const roCell = 'border border-zinc-300 bg-zinc-50 px-1.5 text-right text-[11px] tabular-nums text-zinc-700';
 
 const API = `${API_URL}/api`;
 const CATEGORIES = ['Fabric', 'Accessories', 'Print & Embroidery', 'Packing', 'Others'];
 const UNITS = ['Yard', 'Meter', 'Pcs', 'Kg', 'Cone', 'Set', 'Roll', 'Sheet'];
 
+// auto: filled from the selected style, read-only.
+// ro: read-only here, the CAD team enters it.
+// Excel pastes follow this order. Unit Price is the last editable column, after the calculated ones.
 const COLS = [
-  { key: 'materialName', label: 'Material Name', w: 180, required: true },
-  { key: 'materialModelCode', label: 'Material Model Code', w: 150 },
-  { key: 'materialDescription', label: 'Material Description', w: 210 },
+  { key: 'styleNo', label: 'Style', w: 100, auto: true },
+  { key: 'modelCode', label: 'Model', w: 110, auto: true },
+  { key: 'materialName', label: 'Material Name', w: 170, required: true },
+  { key: 'materialModelCode', label: 'Material Model Code', w: 140 },
+  { key: 'materialDescription', label: 'Material Description', w: 220 },
   { key: 'articleCode', label: 'Article Code', w: 110 },
   { key: 'materialColorName', label: 'Material Color Name', w: 140 },
   { key: 'cuttableWidth', label: 'Cuttable Width', w: 110 },
+  { key: 'consumption', label: 'Consumption (per pc)', w: 120, ro: true },
+  { key: 'wastage', label: 'Wastage %', type: 'number', max: 100, w: 85 },
   { key: 'size', label: 'Size', w: 90 },
-  { key: 'unit', label: 'Unit', type: 'select', options: UNITS, w: 90, required: true },
+  { key: 'unit', label: 'Unit', type: 'select', options: UNITS, w: 85, required: true },
   { key: 'supplier', label: 'Supplier', w: 140 },
   { key: 'countryOrigin', label: 'Country Origin', w: 120 },
 ];
 
+const PRICE_IDX = COLS.length; // data-cell column index of Unit Price
+const keyOf = (c) => (c === PRICE_IDX ? 'unitPrice' : COLS[c]?.key);
+
+const CALC_COLS = ['Required Qty', 'Ordered Qty', 'Remaining Qty'];
+const SL_W = 36;
+const CALC_W = 96;
+const PRICE_W = 100;
+const TOTAL_W = 110;
+const ACTION_W = 32;
+
+// Stored status -> label shown to the user.
+const STATUS_LABEL = { Sales: 'Drafted', CAD: 'Sent to CAD', 'Sales Review': 'CAD Returned' };
+const STATUS_ORDER = ['Sales', 'CAD', 'Sales Review'];
+const statusLabel = (s) => STATUS_LABEL[s] || s;
 const STATUS_CLS = {
-  Sales: 'border-teal-700/30 bg-teal-50 text-teal-800',
+  Sales: 'border-zinc-300 bg-zinc-50 text-zinc-700',
   CAD: 'border-amber-300 bg-amber-50 text-amber-800',
   'Sales Review': 'border-indigo-300 bg-indigo-50 text-indigo-800',
 };
+const lastUpdate = (b) => b.cadCompletedAt || b.sentToCadAt || null;
 
-const fmtMoney = (n) =>
-  `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
-const fmtDate = (iso) =>
-  iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-') : '—';
+const fmtMoney = (n) => `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-') : '—');
 const supplyLabel = (s) => (s.supplyMethod === 'Other' ? s.supplyMethodOther || 'Other' : s.supplyMethod || '—');
-
 const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
 
 const emptyRow = (category) => ({
   category,
-  materialName: '',
-  materialModelCode: '',
-  materialDescription: '',
-  articleCode: '',
-  materialColorName: '',
-  cuttableWidth: '',
-  size: '',
-  unit: '',
-  supplier: '',
-  countryOrigin: '',
+  ...Object.fromEntries(COLS.filter((c) => !c.auto).map((c) => [c.key, c.type === 'number' || c.ro ? 0 : ''])),
   unitPrice: 0,
-  consumption: 0,
 });
 
-/** Unit Price x (consumption x BOM qty). Before CAD enters consumption: Unit Price x BOM qty. */
+/** Total Price = Unit Price x (consumption x BOM qty). Before CAD enters the consumption: Unit Price x BOM qty. */
 const priceOf = (row, bomQty) => {
   const units = Number(row.consumption) > 0 ? Number(row.consumption) * bomQty : bomQty;
   return (Number(row.unitPrice) || 0) * units;
 };
 
-function Field({ label, value }) {
+// Info card content: groups of label / value rows (style no, model, season and color are shown in the top strip).
+const infoGroups = (s) => [
+  {
+    title: 'Style',
+    rows: [
+      ['Customer', s.customer],
+      ['Brand', s.brandName],
+      ['Product type', s.productType],
+      ['Supply method', supplyLabel(s)],
+    ],
+  },
+  {
+    title: 'Order',
+    rows: [
+      ['Total order qty', `${fmtQty(s.totalOrderQty)} pcs`],
+      ['Selection qty', s.selectionQty ? fmtQty(s.selectionQty) : '—'],
+      ['Component stock', s.componentStockQty === null || s.componentStockQty === undefined ? '—' : fmtQty(s.componentStockQty)],
+      ['FG stock', s.fgStockQty === null || s.fgStockQty === undefined ? '—' : fmtQty(s.fgStockQty)],
+    ],
+  },
+  {
+    title: 'Value',
+    rows: [
+      ['FOB (per pcs)', fmtMoney(s.fob)],
+      ['Total FOB', fmtMoney(s.totalFob)],
+      ['By date', fmtDate(s.byDate)],
+      ['Registered by', s.registeredBy?.username],
+    ],
+  },
+];
+
+/* ---------- custom horizontal scroller ---------- */
+// The native scrollbar is hidden. A styled bar (arrows + draggable thumb) sticks to the bottom of the screen.
+function HScroll({ children }) {
+  const viewRef = useRef(null);
+  const trackRef = useRef(null);
+  const drag = useRef(null);
+  const [m, setM] = useState({ client: 0, scroll: 0, left: 0, track: 0 });
+
+  const measure = useCallback(() => {
+    const v = viewRef.current;
+    const t = trackRef.current;
+    if (!v || !t) return;
+    setM({ client: v.clientWidth, scroll: v.scrollWidth, left: v.scrollLeft, track: t.clientWidth });
+  }, []);
+
+  useEffect(() => {
+    measure();
+    const v = viewRef.current;
+    if (!v) return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(v);
+    if (v.firstElementChild) ro.observe(v.firstElementChild);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [measure]);
+
+  const maxLeft = Math.max(0, m.scroll - m.client);
+  const scrollable = maxLeft > 1;
+  const thumbW = scrollable && m.track ? Math.max(40, (m.track * m.client) / m.scroll) : m.track;
+  const room = Math.max(1, m.track - thumbW);
+  const thumbX = scrollable ? (m.left / maxLeft) * room : 0;
+
+  const scrollTo = (left) => {
+    const v = viewRef.current;
+    if (v) v.scrollLeft = Math.min(maxLeft, Math.max(0, left));
+  };
+  const nudge = (dx) => viewRef.current?.scrollBy({ left: dx, behavior: 'smooth' });
+
+  const onThumbDown = (e) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, left: viewRef.current.scrollLeft };
+  };
+  const onThumbMove = (e) => {
+    if (!drag.current) return;
+    scrollTo(drag.current.left + ((e.clientX - drag.current.x) * maxLeft) / room);
+  };
+  const onThumbUp = () => {
+    drag.current = null;
+  };
+  const onTrackDown = (e) => {
+    if (e.target !== e.currentTarget) return;
+    const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
+    scrollTo(((x - thumbW / 2) / room) * maxLeft);
+  };
+  const onThumbKey = (e) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      nudge(-120);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      nudge(120);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      scrollTo(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      scrollTo(maxLeft);
+    }
+  };
+
+  const arrow = `flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-600 hover:bg-zinc-50 disabled:opacity-40 ${focus}`;
+
   return (
-    <div className="min-w-0">
-      <p className="text-[11px] text-zinc-500">{label}</p>
-      <p className="truncate text-[13px] font-medium text-zinc-900" title={String(value ?? '')}>
-        {value === null || value === undefined || value === '' ? '—' : value}
-      </p>
+    <div className="rounded-md border border-zinc-300 bg-white">
+      <style>{'.bom-no-sb{scrollbar-width:none;-ms-overflow-style:none}.bom-no-sb::-webkit-scrollbar{display:none}'}</style>
+      <div ref={viewRef} onScroll={measure} className="bom-no-sb overflow-x-auto">
+        {children}
+      </div>
+
+      <div
+        className={`sticky bottom-0 z-20 flex items-center gap-2 rounded-b-md border-t border-zinc-300 bg-zinc-50 px-2 py-1.5 transition-opacity ${scrollable ? '' : 'pointer-events-none opacity-40'}`}
+      >
+        <button type="button" onClick={() => nudge(-240)} disabled={!scrollable || m.left <= 0} aria-label="Scroll left" className={arrow}>
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <div ref={trackRef} onPointerDown={onTrackDown} className="relative h-3 flex-1 cursor-pointer rounded-md bg-zinc-200">
+          <div
+            role="scrollbar"
+            aria-orientation="horizontal"
+            aria-controls="bom-tables"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(maxLeft)}
+            aria-valuenow={Math.round(m.left)}
+            tabIndex={scrollable ? 0 : -1}
+            onPointerDown={onThumbDown}
+            onPointerMove={onThumbMove}
+            onPointerUp={onThumbUp}
+            onPointerCancel={onThumbUp}
+            onKeyDown={onThumbKey}
+            style={{ width: thumbW, transform: `translateX(${thumbX}px)`, touchAction: 'none' }}
+            className={`absolute left-0 top-0 h-3 cursor-grab rounded-md bg-teal-700 hover:bg-teal-800 active:cursor-grabbing ${focus}`}
+          />
+        </div>
+        <button type="button" onClick={() => nudge(240)} disabled={!scrollable || m.left >= maxLeft - 1} aria-label="Scroll right" className={arrow}>
+          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
     </div>
+  );
+}
+
+function InfoCard({ style: s, bom }) {
+  const ident = [
+    ['Style no', s.styleNo],
+    ['Model', s.modelCode],
+    ['Season', s.season],
+    ['Color', s.colorName],
+  ];
+  return (
+    <section className="mb-2 overflow-hidden rounded-md border border-zinc-300 bg-white">
+      <div className="flex flex-wrap items-center gap-4 border-b border-zinc-200 bg-zinc-50 p-3">
+        {s.image ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={`${API_URL}${s.image}`} alt={`Style ${s.styleNo}`} className="h-20 w-20 shrink-0 rounded-md border border-zinc-300 bg-white object-contain" />
+        ) : (
+          <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-md border border-zinc-300 bg-zinc-100 text-zinc-400">
+            <ImagePlus className="h-6 w-6" aria-hidden="true" />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+            {ident.map(([label, value], i) => (
+              <div key={label} className={`rounded-md border bg-white px-3 py-1.5 ${i === 0 ? 'border-teal-700' : 'border-zinc-300'}`}>
+                <p className="text-[11px] font-medium text-zinc-500">{label}</p>
+                <p className={`truncate font-semibold tabular-nums text-zinc-900 ${i === 0 ? 'text-xl' : 'text-base'}`} title={String(value || '')}>
+                  {value || '—'}
+                </p>
+              </div>
+            ))}
+          </div>
+          {s.description ? <p className="mt-1.5 line-clamp-2 whitespace-pre-wrap text-xs text-zinc-500">{s.description}</p> : null}
+        </div>
+        <div className="shrink-0 rounded-md border border-teal-700/30 bg-teal-50 px-4 py-2 text-right">
+          <p className="text-xs text-teal-800">{bom ? bom.bomNo : 'BOM quantity basis'}</p>
+          <p className="text-2xl font-semibold tabular-nums text-teal-900">{bom ? fmtQty(bom.qty) : '—'}</p>
+          <p className="text-xs text-zinc-500">pcs, this BOM</p>
+        </div>
+      </div>
+
+      <div className="grid divide-zinc-200 md:grid-cols-2 md:divide-x xl:grid-cols-3">
+        {infoGroups(s).map((group) => (
+          <div key={group.title} className="px-3 py-2">
+            <h4 className="mb-1 text-xs font-semibold text-teal-800">{group.title}</h4>
+            <dl className="divide-y divide-zinc-100">
+              {group.rows.map(([label, value]) => (
+                <div key={label} className="flex items-baseline justify-between gap-3 py-1">
+                  <dt className="shrink-0 text-xs text-zinc-500">{label}</dt>
+                  <dd className="min-w-0 truncate text-right text-[13px] font-medium text-zinc-900" title={String(value ?? '')}>
+                    {value || '—'}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            {group.title === 'Order' ? (
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {(s.sizes || []).map((z, i) => (
+                  <span key={`${z.size}-${i}`} className="whitespace-nowrap rounded-md border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 text-xs tabular-nums text-zinc-700">
+                    {z.size} <span className="text-teal-800">×{z.qty}</span>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
 function BookingBom({ user }) {
   const [styles, setStyles] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState('');
   const [styleId, setStyleId] = useState(null);
   const [bomId, setBomId] = useState(null);
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState([]); // flat list, each row carries its category
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(null);
-  const [query, setQuery] = useState('');
   const [newQty, setNewQty] = useState('');
   const [newBom, setNewBom] = useState(false);
-  const openedFromUrl = useRef(false);
+  const [act, setAct] = useState(null); // cell that shows the fill handle
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [listQuery, setListQuery] = useState('');
+  const autoOpened = useRef(false);
+  const editorRef = useRef(null);
+  const hist = useRef([]); // undo history: one snapshot per change
 
   const style = useMemo(() => styles.find((s) => s.id === styleId) || null, [styles, styleId]);
   const bom = useMemo(() => style?.boms.find((b) => b.bomId === bomId) || null, [style, bomId]);
+  // Editable by Sales while Drafted or CAD Returned. Locked while it is with CAD.
   const canEdit = Boolean(bom) && bom.status !== 'CAD';
+
+  // Every BOM of every style, newest activity first.
+  const allBoms = useMemo(
+    () =>
+      styles
+        .flatMap((s) => s.boms.map((b) => ({ s, b })))
+        .sort((x, y) => new Date(lastUpdate(y.b) || 0) - new Date(lastUpdate(x.b) || 0)),
+    [styles]
+  );
+  const counts = useMemo(() => {
+    const c = { All: allBoms.length };
+    STATUS_ORDER.forEach((k) => (c[k] = allBoms.filter((x) => x.b.status === k).length));
+    return c;
+  }, [allBoms]);
+  const lq = listQuery.trim().toLowerCase();
+  const listed = allBoms.filter(
+    ({ s, b }) =>
+      (statusFilter === 'All' || b.status === statusFilter) &&
+      (!lq || [b.bomNo, s.styleNo, s.modelCode, s.customer, s.season, s.colorName].some((v) => (v || '').toLowerCase().includes(lq)))
+  );
   const bomQty = Number(bom?.qty) || 0;
 
+  // Required Qty = Consumption x BOM qty x (1 + Wastage % / 100). Updates while typing.
+  const requiredOf = (row) => round3((Number(row.consumption) || 0) * bomQty * (1 + (Number(row.wastage) || 0) / 100));
   const totalPrice = useMemo(() => rows.reduce((n, r) => n + priceOf(r, bomQty), 0), [rows, bomQty]);
+  const autoValue = (key) => (key === 'styleNo' ? style?.styleNo : style?.modelCode) || '';
+
+  const tableWidth =
+    SL_W + COLS.reduce((n, c) => n + c.w, 0) + CALC_COLS.length * CALC_W + PRICE_W + TOTAL_W + (canEdit ? ACTION_W : 0);
 
   /* ---------- load ---------- */
-  const fetchStyles = useCallback(async (u) => {
-    const res = await fetch(`${API}/sales/booking`, { headers: authHeaders(u) });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.message || 'Could not load styles.');
-    return data.styles || [];
-  }, []);
-
-  const selectStyle = (list, id) => {
-    const s = list.find((x) => x.id === id) || list[0] || null;
-    const b = s?.boms[0] || null;
-    setStyleId(s ? s.id : null);
-    setBomId(b ? b.bomId : null);
-    setRows(b ? b.rows.map((r) => ({ ...r })) : []);
-    setDirty(false);
-  };
-
   useEffect(() => {
     (async () => {
       try {
-        const list = await fetchStyles(user);
-        setStyles(list);
-        selectStyle(list, new URLSearchParams(window.location.search).get('style'));
-        openedFromUrl.current = true;
+        const res = await fetch(`${API}/sales/booking`, { headers: authHeaders(user) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Could not load styles.');
+        setStyles(data.styles || []);
       } catch (err) {
         setMessage({ type: 'error', text: err.message });
       } finally {
         setLoading(false);
       }
     })();
-  }, [fetchStyles, user]);
+  }, [user]);
 
   useEffect(() => {
     if (!dirty) return undefined;
@@ -144,61 +375,195 @@ function BookingBom({ user }) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  /* ---------- choose ---------- */
+  const loadRows = (b) => {
+    hist.current = [];
+    setRows(b ? b.rows.map((r) => ({ ...r })) : []);
+  };
+
   const confirmDiscard = () => !dirty || window.confirm('You have unsaved BOM changes. Discard them?');
 
-  const chooseStyle = (id) => {
-    if (id === styleId || !confirmDiscard()) return;
-    selectStyle(styles, id);
+  const chooseStyle = (s) => {
+    if (!confirmDiscard()) return;
+    const b = s.boms[0] || null;
+    setStyleId(s.id);
+    setBomId(b ? b.bomId : null);
+    loadRows(b);
+    setDirty(false);
     setMessage(null);
+    setQuery('');
+    setNewBom(false);
   };
+
+  // Coming from the Style List (?style=<id>): open that style automatically.
+  useEffect(() => {
+    if (autoOpened.current || loading || styles.length === 0) return;
+    autoOpened.current = true;
+    const id = new URLSearchParams(window.location.search).get('style');
+    const s = id ? styles.find((x) => x.id === id) : null;
+    if (s) chooseStyle(s);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, styles]);
 
   const chooseBom = (id) => {
     if (id === bomId || !confirmDiscard()) return;
     const b = style.boms.find((x) => x.bomId === id) || null;
     setBomId(b ? b.bomId : null);
-    setRows(b ? b.rows.map((r) => ({ ...r })) : []);
+    loadRows(b);
     setDirty(false);
     setMessage(null);
   };
 
-  /* ---------- rows ---------- */
+  const q = query.trim().toLowerCase();
+  const results = q
+    ? styles
+        .filter((s) => [s.styleNo, s.modelCode, s.customer, s.brandName, s.season, s.colorName, s.productType].some((v) => (v || '').toLowerCase().includes(q)))
+        .slice(0, 8)
+    : [];
+
+  /* ---------- rows + undo ---------- */
+  // Every change saves a snapshot first, so Ctrl+Z goes back one step at a time (last 100 changes).
   const edit = (fn) => {
+    hist.current = [...hist.current.slice(-99), rows];
     setRows(fn);
     setDirty(true);
   };
-  const setCell = (i, key, value) =>
-    edit((rs) => rs.map((r, idx) => (idx === i ? { ...r, [key]: value } : r)));
+  const undo = () => {
+    const p = hist.current.pop();
+    if (p) {
+      setRows(p);
+      setDirty(true);
+    }
+  };
+  const setCell = (i, key, v) => edit((rs) => rs.map((r, idx) => (idx === i ? { ...r, [key]: v } : r)));
   const addRow = (cat) => edit((rs) => [...rs, emptyRow(cat)]);
   const removeRow = (i) => edit((rs) => rs.filter((_, idx) => idx !== i));
+  const revert = () => {
+    loadRows(bom);
+    setDirty(false);
+    setMessage(null);
+  };
+
+  /* ---------- Excel fill handle: drag the small square down to copy the cell value ---------- */
+  // The whole drag is ONE undo step. Supplier / Unit of rows already on a PO are skipped.
+  const startFill = (e, ci, cat, r, c) => {
+    e.preventDefault();
+    const base = rows;
+    const key = keyOf(c);
+    const idxs = base.map((x, i) => (x.category === cat ? i : -1)).filter((i) => i >= 0);
+    const v = base[idxs[r]][key];
+    hist.current = [...hist.current.slice(-99), base];
+    const move = (ev) => {
+      const t = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('td')?.querySelector('[data-cell]');
+      const [tc, tr, tk] = (t?.dataset.cell || '').split('-').map(Number);
+      if (tc !== ci || tk !== c || !(tr > r)) return;
+      setRows(
+        base.map((x, i) => {
+          const n = idxs.indexOf(i);
+          return n > r && n <= tr && !(x.orderedQty > 0 && (key === 'supplier' || key === 'unit')) ? { ...x, [key]: v } : x;
+        })
+      );
+      setDirty(true);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  /* ---------- Excel behaviour ---------- */
+  const onKey = (e, ci, r, c) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && hist.current.length) {
+      e.preventDefault();
+      undo();
+      return;
+    }
+    const go = (dr) => {
+      const el = document.querySelector(`[data-cell="${ci}-${r + dr}-${c}"]`);
+      if (!el) return;
+      e.preventDefault();
+      el.focus();
+      el.select?.();
+    };
+    if (e.key === 'Enter') go(e.shiftKey ? -1 : 1);
+    else if ((e.target.type === 'text' || e.target.type === 'number') && e.key === 'ArrowDown') go(1);
+    else if ((e.target.type === 'text' || e.target.type === 'number') && e.key === 'ArrowUp') go(-1);
+  };
+
+  // Paste a block of cells copied from Excel. Style, Model and Consumption are skipped. Unit Price is only filled when you paste into it.
+  const onPaste = (e, cat, r, c) => {
+    const text = e.clipboardData.getData('text');
+    if (!text.includes('\t') && !text.includes('\n')) return;
+    e.preventDefault();
+    const grid = text.replace(/\r/g, '').replace(/\n$/, '').split('\n').map((l) => l.split('\t'));
+    edit((rs) => {
+      const next = rs.map((x) => ({ ...x }));
+      const idxs = next.map((x, i) => (x.category === cat ? i : -1)).filter((i) => i >= 0);
+      grid.forEach((line, dr) => {
+        let gi = idxs[r + dr];
+        if (gi === undefined) {
+          next.push(emptyRow(cat));
+          gi = next.length - 1;
+          idxs.push(gi);
+        }
+        line.forEach((val, dc) => {
+          const v = val.trim();
+          if (c + dc === PRICE_IDX) {
+            next[gi].unitPrice = Math.max(0, Number(v.replace(/[$,]/g, '')) || 0);
+            return;
+          }
+          const col = COLS[c + dc];
+          if (!col || col.auto || col.ro) return;
+          next[gi][col.key] = col.type === 'number' ? Number(v) || 0 : col.type === 'select' ? col.options.find((o) => o.toLowerCase() === v.toLowerCase()) || '' : v;
+        });
+      });
+      return next;
+    });
+  };
 
   /* ---------- save the material rows + unit prices ---------- */
+  const validate = () => {
+    for (const cat of CATEGORIES) {
+      const list = rows.filter((r) => r.category === cat);
+      for (let n = 0; n < list.length; n++) {
+        const missing = COLS.find((c) => c.required && !String(list[n][c.key] ?? '').trim());
+        if (missing) return `${cat} row ${n + 1}: ${missing.label} is required.`;
+        const w = Number(list[n].wastage);
+        if (Number.isNaN(w) || w < 0 || w > 100) return `${cat} row ${n + 1}: Wastage % must be between 0 and 100.`;
+        const p = Number(list[n].unitPrice);
+        if (Number.isNaN(p) || p < 0) return `${cat} row ${n + 1}: Unit price cannot be negative.`;
+      }
+    }
+    return null;
+  };
+
+  const replaceBom = (updated) => {
+    setStyles((prev) =>
+      prev.map((s) => (s.id !== style.id ? s : { ...s, boms: s.boms.map((b) => (b.bomId === updated.bomId ? updated : b)) }))
+    );
+    loadRows(updated);
+    setDirty(false);
+  };
+
   const save = async () => {
     if (!bom) return;
-    const bad = rows.findIndex((r) => !String(r.materialName || '').trim() || !String(r.unit || '').trim());
-    if (bad >= 0) return setMessage({ type: 'error', text: `Row ${bad + 1}: material name and unit are required.` });
-    if (rows.some((r) => Number(r.unitPrice) < 0)) {
-      return setMessage({ type: 'error', text: 'Unit price cannot be negative.' });
-    }
-
+    const problem = validate();
+    if (problem) return setMessage({ type: 'error', text: problem });
     setSaving(true);
     setMessage(null);
     try {
+      const sorted = rows
+        .map((r) => ({ ...r, wastage: Number(r.wastage) || 0, unitPrice: Number(r.unitPrice) || 0 }))
+        .sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category));
       const res = await fetch(`${API}/sales/boms/${bom.bomId}`, {
         method: 'PUT',
         headers: { ...authHeaders(user), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows }),
+        body: JSON.stringify({ rows: sorted }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not save the BOM.');
-
-      setStyles((prev) =>
-        prev.map((s) =>
-          s.id !== style.id ? s : { ...s, boms: s.boms.map((b) => (b.bomId === data.bom.bomId ? data.bom : b)) }
-        )
-      );
-      setRows(data.bom.rows.map((r) => ({ ...r })));
-      setDirty(false);
+      replaceBom(data.bom);
       setMessage({ type: 'ok', text: `${data.bom.bomNo} saved: ${data.bom.rows.length} material rows, total ${fmtMoney(data.bom.totalPrice)}.` });
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
@@ -209,8 +574,7 @@ function BookingBom({ user }) {
 
   /* ---------- CAD Proceed ---------- */
   const sendToCad = async () => {
-    if (!bom) return;
-    if (!confirmDiscard()) return;
+    if (!bom || !confirmDiscard()) return;
     if (!rows.length) return setMessage({ type: 'error', text: 'Add at least one material before you send the BOM to CAD.' });
     setBusy(true);
     setMessage(null);
@@ -218,20 +582,29 @@ function BookingBom({ user }) {
       const res = await fetch(`${API}/sales/boms/${bom.bomId}/cad`, { method: 'PATCH', headers: authHeaders(user) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not send the BOM to CAD.');
-
-      setStyles((prev) =>
-        prev.map((s) =>
-          s.id !== style.id ? s : { ...s, boms: s.boms.map((b) => (b.bomId === data.bom.bomId ? data.bom : b)) }
-        )
-      );
-      setRows(data.bom.rows.map((r) => ({ ...r })));
-      setDirty(false);
+      replaceBom(data.bom);
       setMessage({ type: 'ok', text: `${data.bom.bomNo} sent to CAD. It is now on the CAD page, and this BOM is locked for Sales.` });
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
     } finally {
       setBusy(false);
     }
+  };
+
+  /* ---------- open any BOM from the list ---------- */
+  const openBom = (s, b) => {
+    if (b.bomId === bomId) {
+      editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (!confirmDiscard()) return;
+    setStyleId(s.id);
+    setBomId(b.bomId);
+    loadRows(b);
+    setDirty(false);
+    setMessage(null);
+    setNewBom(false);
+    setTimeout(() => editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   };
 
   /* ---------- create another BOM for the same style ---------- */
@@ -241,7 +614,6 @@ function BookingBom({ user }) {
     const qty = Number(newQty);
     if (!Number.isFinite(qty) || qty < 1) return setMessage({ type: 'error', text: 'BOM quantity must be at least 1.' });
     if (!confirmDiscard()) return;
-
     setBusy(true);
     setMessage(null);
     try {
@@ -252,10 +624,9 @@ function BookingBom({ user }) {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not create the BOM.');
-
       setStyles((prev) => prev.map((s) => (s.id === style.id ? { ...s, boms: [...s.boms, data.bom] } : s)));
       setBomId(data.bom.bomId);
-      setRows([]);
+      loadRows(null);
       setDirty(false);
       setNewQty('');
       setNewBom(false);
@@ -277,128 +648,134 @@ function BookingBom({ user }) {
       const res = await fetch(`${API}/sales/boms/${bom.bomId}`, { method: 'DELETE', headers: authHeaders(user) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not delete the BOM.');
-
       const left = style.boms.filter((b) => b.bomId !== bom.bomId);
       setStyles((prev) => prev.map((s) => (s.id === style.id ? { ...s, boms: left } : s)));
       setBomId(left[0]?.bomId || null);
-      setRows(left[0] ? left[0].rows.map((r) => ({ ...r })) : []);
+      loadRows(left[0] || null);
       setDirty(false);
       setMessage({ type: 'ok', text: `${bom.bomNo} deleted.` });
     } catch (err) {
+      window.alert(err.message);
       setMessage({ type: 'error', text: err.message });
     } finally {
       setBusy(false);
     }
   };
 
-  const q = query.trim().toLowerCase();
-  const filtered = styles.filter((s) =>
-    [s.styleNo, s.modelCode, s.customer, s.brandName, s.season, s.colorName, s.productType]
-      .some((v) => (v || '').toLowerCase().includes(q))
-  );
-
-  const tableWidth = 40 + COLS.reduce((n, c) => n + c.w, 0) + 120 + 110 + 110 + (canEdit ? 40 : 0);
-
   return (
     <div className="text-zinc-900">
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-semibold">Booking / BOM Management</h2>
-          <p className="mt-0.5 text-sm text-zinc-500">
-            Every registered style appears here. Sales adds the materials and the unit price; CAD adds the consumption.
-          </p>
-        </div>
+      <h2 className="text-lg font-semibold">Booking / BOM Management</h2>
+
+      {/* Search */}
+      <div className="relative my-2 max-w-xl">
+        <Search className="absolute left-2.5 top-1.5 h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          disabled={loading}
+          aria-label="Search sales style"
+          placeholder={loading ? 'Loading styles…' : 'Search style no, model code, season, color, customer, brand'}
+          className={`${inputCls} pl-8`}
+        />
+        {q ? (
+          <ul className="absolute z-30 mt-1 w-full divide-y divide-zinc-200 rounded-md border border-zinc-300 bg-white shadow-sm">
+            {results.length === 0 ? (
+              <li className="px-3 py-2 text-xs text-zinc-500">No styles match your search.</li>
+            ) : (
+              results.map((s) => (
+                <li key={s.id}>
+                  <button type="button" onClick={() => chooseStyle(s)} className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs hover:bg-zinc-50 ${focus}`}>
+                    <span className="font-semibold">
+                      {s.styleNo} <span className="font-normal text-zinc-600">/ {s.modelCode} · {s.season} · {s.colorName}</span>
+                    </span>
+                    <span className="truncate text-zinc-500">{s.customer}</span>
+                  </button>
+                </li>
+              ))
+            )}
+          </ul>
+        ) : null}
       </div>
 
       {message ? (
-        <div
-          role="status"
-          className={`mb-3 rounded-md border border-l-4 border-zinc-300 bg-white px-3 py-2 text-sm ${
-            message.type === 'ok' ? 'border-l-teal-700 text-zinc-800' : 'border-l-red-700 text-red-700'
-          }`}
-        >
+        <div role="status" className={`mb-3 rounded-md border border-l-4 border-zinc-300 bg-white px-3 py-1.5 text-xs ${message.type === 'ok' ? 'border-l-teal-700' : 'border-l-red-700 text-red-700'}`}>
           {message.text}
         </div>
       ) : null}
 
-      {/* Registered styles */}
+      {/* All BOMs: click one to open its full BOM table */}
       <section className="mb-3 rounded-md border border-zinc-300 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-3 py-2">
-          <h3 className="text-sm font-semibold">Registered styles</h3>
-          <div className="relative w-full sm:w-72">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2">
+          <h3 className="text-sm font-semibold">All BOMs</h3>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter BOMs by status">
+            {['All', ...STATUS_ORDER].map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setStatusFilter(k)}
+                aria-pressed={statusFilter === k}
+                className={`rounded-md border px-2.5 py-1 text-xs font-medium ${focus} ${
+                  statusFilter === k ? 'border-teal-700 bg-teal-50 text-teal-800' : 'border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50'
+                }`}
+              >
+                {k === 'All' ? 'All' : statusLabel(k)} <span className="tabular-nums text-zinc-500">({counts[k] ?? 0})</span>
+              </button>
+            ))}
+          </div>
+          <div className="relative w-full sm:w-64">
             <Search className="absolute left-2.5 top-1.5 h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search style, model, customer, season" className={`${inputCls} pl-8`} />
+            <input value={listQuery} onChange={(e) => setListQuery(e.target.value)} placeholder="Search BOM no, style, customer" aria-label="Search BOMs" className={`${inputCls} pl-8`} />
           </div>
         </div>
-
-        <div className="max-h-[38vh] overflow-auto">
-          <table className="w-full min-w-[1500px] text-left text-xs">
+        <div className="max-h-[34vh] overflow-auto">
+          <table className="w-full min-w-[1000px] text-left text-xs">
             <thead className="sticky top-0 z-10 border-b border-zinc-300 bg-zinc-50 text-zinc-500">
               <tr>
-                <th className="px-2 py-2 font-medium">Image</th>
-                <th className="px-2 py-2 font-medium">Style no</th>
-                <th className="px-2 py-2 font-medium">Model</th>
-                <th className="px-2 py-2 font-medium">Season</th>
-                <th className="px-2 py-2 font-medium">Color</th>
-                <th className="px-2 py-2 font-medium">Customer</th>
-                <th className="px-2 py-2 font-medium">Brand</th>
-                <th className="px-2 py-2 font-medium">Product type</th>
-                <th className="px-2 py-2 text-right font-medium">Total order qty</th>
-                <th className="px-2 py-2 text-right font-medium">FOB</th>
-                <th className="px-2 py-2 text-right font-medium">Total FOB</th>
-                <th className="px-2 py-2 font-medium">By date</th>
-                <th className="px-2 py-2 font-medium">Supply method</th>
-                <th className="px-2 py-2 text-center font-medium">BOMs</th>
-                <th className="px-2 py-2 font-medium" />
+                <th className="px-2 py-1.5 font-medium">BOM no</th>
+                <th className="px-2 py-1.5 font-medium">Style / Model</th>
+                <th className="px-2 py-1.5 font-medium">Season</th>
+                <th className="px-2 py-1.5 font-medium">Customer</th>
+                <th className="px-2 py-1.5 text-right font-medium">BOM qty</th>
+                <th className="px-2 py-1.5 text-right font-medium">Rows</th>
+                <th className="px-2 py-1.5 text-right font-medium">Total price</th>
+                <th className="px-2 py-1.5 font-medium">Status</th>
+                <th className="px-2 py-1.5 font-medium">Last update</th>
+                <th className="px-2 py-1.5 font-medium" />
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200 tabular-nums">
               {loading ? (
+                <tr><td colSpan={10} className="px-3 py-6 text-center text-zinc-500">Loading BOMs…</td></tr>
+              ) : listed.length === 0 ? (
                 <tr>
-                  <td colSpan={15} className="px-3 py-8 text-center text-zinc-500">
-                    Loading styles…
-                  </td>
-                </tr>
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={15} className="px-3 py-8 text-center text-zinc-500">
-                    {styles.length === 0 ? 'No styles yet. Register a style in the Style List page first.' : 'No styles match your search.'}
+                  <td colSpan={10} className="px-3 py-6 text-center text-zinc-500">
+                    {allBoms.length === 0 ? 'No BOM yet. Search a style above and create its first BOM.' : 'No BOM matches this filter.'}
                   </td>
                 </tr>
               ) : (
-                filtered.map((s) => (
-                  <tr key={s.id} className={s.id === styleId ? 'bg-teal-50/60' : 'hover:bg-zinc-50'}>
-                    <td className="px-2 py-1">
-                      {s.image ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={`${API_URL}${s.image}`} alt={`Style ${s.styleNo}`} className="h-8 w-8 rounded-md border border-zinc-300 object-cover" />
-                      ) : (
-                        <div className="flex h-8 w-8 items-center justify-center rounded-md border border-zinc-300 bg-zinc-100 text-zinc-400">
-                          <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                        </div>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-1 font-semibold text-zinc-900">{s.styleNo}</td>
-                    <td className="whitespace-nowrap px-2 py-1 font-semibold">{s.modelCode}</td>
+                listed.map(({ s, b }) => (
+                  <tr
+                    key={b.bomId}
+                    onClick={() => openBom(s, b)}
+                    className={`cursor-pointer ${b.bomId === bomId ? 'bg-teal-50/60' : 'hover:bg-zinc-50'}`}
+                  >
+                    <td className="whitespace-nowrap px-2 py-1 font-semibold">{b.bomNo}</td>
+                    <td className="whitespace-nowrap px-2 py-1">{s.styleNo} / {s.modelCode}</td>
                     <td className="whitespace-nowrap px-2 py-1">{s.season}</td>
-                    <td className="whitespace-nowrap px-2 py-1">{s.colorName}</td>
                     <td className="whitespace-nowrap px-2 py-1">{s.customer}</td>
-                    <td className="whitespace-nowrap px-2 py-1">{s.brandName}</td>
-                    <td className="whitespace-nowrap px-2 py-1">{s.productType}</td>
-                    <td className="whitespace-nowrap px-2 py-1 text-right font-semibold">{fmtQty(s.totalOrderQty)}</td>
-                    <td className="whitespace-nowrap px-2 py-1 text-right">{fmtMoney(s.fob)}</td>
-                    <td className="whitespace-nowrap px-2 py-1 text-right font-semibold text-teal-800">{fmtMoney(s.totalFob)}</td>
-                    <td className="whitespace-nowrap px-2 py-1">{fmtDate(s.byDate)}</td>
-                    <td className="whitespace-nowrap px-2 py-1">{supplyLabel(s)}</td>
-                    <td className="whitespace-nowrap px-2 py-1 text-center font-semibold">{s.boms.length}</td>
+                    <td className="whitespace-nowrap px-2 py-1 text-right">{fmtQty(b.qty)}</td>
+                    <td className="whitespace-nowrap px-2 py-1 text-right">{b.rows.length}</td>
+                    <td className="whitespace-nowrap px-2 py-1 text-right font-semibold text-teal-800">{fmtMoney(b.totalPrice)}</td>
                     <td className="whitespace-nowrap px-2 py-1">
-                      <button
-                        type="button"
-                        onClick={() => chooseStyle(s.id)}
-                        className={s.id === styleId ? `${btnSecondary} border-teal-700 text-teal-800` : btnSecondary}
-                        aria-label={`Manage BOMs of style ${s.styleNo} ${s.modelCode}`}
-                      >
-                        {s.id === styleId ? 'Selected' : 'Manage BOM'}
+                      <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${STATUS_CLS[b.status] || STATUS_CLS.Sales}`}>{statusLabel(b.status)}</span>
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1 text-zinc-600">
+                      {fmtDate(lastUpdate(b))}
+                      {b.status === 'Sales Review' && b.cadBy?.username ? <span className="text-zinc-400"> · by {b.cadBy.username}</span> : null}
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1">
+                      <button type="button" onClick={(e) => { e.stopPropagation(); openBom(s, b); }} className={`${btnSecondary} py-0.5`} aria-label={`Open ${b.bomNo}`}>
+                        {b.bomId === bomId ? 'Opened' : 'Open BOM'}
                       </button>
                     </td>
                   </tr>
@@ -410,279 +787,269 @@ function BookingBom({ user }) {
       </section>
 
       {!style ? (
-        <div className="rounded-md border border-dashed border-zinc-300 bg-white px-4 py-10 text-center text-sm text-zinc-500">
-          {loading ? 'Loading styles…' : 'Select a style above to start its BOMs.'}
+        <div className="rounded-md border border-dashed border-zinc-300 bg-white px-4 py-8 text-center text-xs text-zinc-500">
+          {loading
+            ? 'Loading styles…'
+            : styles.length === 0
+              ? 'No styles yet. Register a style in the Style List page first.'
+              : 'Search and select a style to start its BOMs.'}
         </div>
       ) : (
         <>
-          {/* Style information */}
-          <section className="mb-3 rounded-md border border-zinc-300 bg-white">
-            <div className="flex flex-wrap items-start gap-4 border-b border-zinc-200 bg-zinc-50 p-3">
-              {style.image ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={`${API_URL}${style.image}`} alt={`Style ${style.styleNo}`} className="h-20 w-20 shrink-0 rounded-md border border-zinc-300 bg-white object-contain" />
-              ) : (
-                <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-md border border-zinc-300 bg-zinc-100 text-zinc-400">
-                  <ImagePlus className="h-6 w-6" aria-hidden="true" />
-                </div>
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="text-lg font-semibold">
-                  {style.styleNo} <span className="text-zinc-500">/</span> {style.modelCode}{' '}
-                  <span className="text-sm font-normal text-zinc-500">· {style.season} · {style.colorName}</span>
-                </p>
-                {style.description ? <p className="mt-0.5 whitespace-pre-wrap text-xs text-zinc-600">{style.description}</p> : null}
-                <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-3 lg:grid-cols-5">
-                  <Field label="Customer" value={style.customer} />
-                  <Field label="Brand" value={style.brandName} />
-                  <Field label="Product type" value={style.productType} />
-                  <Field label="Total order qty / CPT booked" value={`${fmtQty(style.totalOrderQty)} pcs`} />
-                  <Field label="Registered by" value={style.registeredBy?.username} />
-                  <Field label="FOB (per pcs)" value={fmtMoney(style.fob)} />
-                  <Field label="Total FOB" value={fmtMoney(style.totalFob)} />
-                  <Field label="By date / release date" value={fmtDate(style.byDate)} />
-                  <Field label="Selection quantity" value={style.selectionQty ? fmtQty(style.selectionQty) : '—'} />
-                  <Field label="Supply method" value={supplyLabel(style)} />
-                  <Field
-                    label="Component stock qty"
-                    value={style.componentStockQty === null || style.componentStockQty === undefined ? '—' : fmtQty(style.componentStockQty)}
-                  />
-                  <Field label="FG stock qty" value={style.fgStockQty === null || style.fgStockQty === undefined ? '—' : fmtQty(style.fgStockQty)} />
-                  <Field label="Size breakdown" value={style.sizes?.length ? style.sizes.map((z) => `${z.size} x${z.qty}`).join(', ') : '—'} />
-                </div>
-              </div>
+          <div ref={editorRef} className="scroll-mt-2">
+            <InfoCard style={style} bom={bom} />
+          </div>
+
+          {/* BOMs of this style */}
+          <section className="mb-2 rounded-md border border-zinc-300 bg-white p-2">
+            <div className="mb-1.5 flex flex-wrap items-center gap-2">
+              <h4 className="text-xs font-semibold">BOMs of this style</h4>
+              <span className="text-[11px] text-zinc-500">Each BOM has its own number and quantity.</span>
+              <button type="button" onClick={() => setNewBom((v) => !v)} className={`${btnSecondary} ml-auto py-0.5`}>
+                <span className="inline-flex items-center gap-1">
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" /> New BOM
+                </span>
+              </button>
             </div>
 
-            {/* BOM list of this style */}
-            <div className="p-3">
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <h4 className="text-xs font-semibold text-zinc-900">BOMs of this style</h4>
-                <span className="text-[11px] text-zinc-500">Each BOM has its own number and quantity.</span>
-                <button type="button" onClick={() => setNewBom((v) => !v)} className={`${btnSecondary} ml-auto`}>
-                  <span className="inline-flex items-center gap-1">
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" /> New BOM
-                  </span>
-                </button>
-              </div>
-
-              {newBom ? (
-                <form onSubmit={createBom} className="mb-2 flex flex-wrap items-end gap-2 rounded-md border border-zinc-300 bg-zinc-50 p-2">
-                  <div>
-                    <label className="mb-0.5 block text-[11px] font-medium text-zinc-700">BOM quantity (pcs)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={newQty}
-                      onChange={(e) => setNewQty(e.target.value)}
-                      placeholder="e.g. 100000"
-                      className={`${inputCls} w-40 tabular-nums`}
-                    />
-                  </div>
-                  <p className="text-[11px] text-zinc-500">
-                    Number is automatic: BOM-{style.styleNo}-{String(style.season || '').replace(/\s+/g, '-')}-NN
-                  </p>
-                  <div className="ml-auto flex gap-2">
-                    <button type="button" onClick={() => setNewBom(false)} className={btnSecondary}>
-                      Cancel
-                    </button>
-                    <button type="submit" disabled={busy} className={btnPrimary}>
-                      {busy ? 'Creating…' : 'Create BOM'}
-                    </button>
-                  </div>
-                </form>
-              ) : null}
-
-              {style.boms.length === 0 ? (
-                <p className="rounded-md border border-dashed border-zinc-300 bg-zinc-50 px-3 py-4 text-center text-xs text-zinc-500">
-                  This style has no BOM yet. Select New BOM to add the first one.
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {style.boms.map((b) => (
-                    <button
-                      key={b.bomId}
-                      type="button"
-                      onClick={() => chooseBom(b.bomId)}
-                      aria-pressed={b.bomId === bomId}
-                      className={`rounded-md border px-3 py-1.5 text-left text-xs ${
-                        b.bomId === bomId ? 'border-teal-700 bg-teal-50' : 'border-zinc-300 bg-white hover:bg-zinc-50'
-                      } ${focus}`}
-                    >
-                      <span className="flex items-center gap-2">
-                        <span className="font-semibold text-zinc-900">{b.bomNo}</span>
-                        <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${STATUS_CLS[b.status] || 'border-zinc-300 bg-zinc-50 text-zinc-600'}`}>
-                          {b.status}
-                        </span>
-                      </span>
-                      <span className="mt-0.5 block tabular-nums text-zinc-600">
-                        {fmtQty(b.qty)} pcs · {b.rows.length} rows · {fmtMoney(b.totalPrice)}
-                      </span>
-                    </button>
-                  ))}
+            {newBom ? (
+              <form onSubmit={createBom} className="mb-2 flex flex-wrap items-end gap-2 rounded-md border border-zinc-300 bg-zinc-50 p-2">
+                <div>
+                  <label className="mb-0.5 block text-[11px] font-medium text-zinc-700">BOM quantity (pcs)</label>
+                  <input type="number" min={1} value={newQty} onChange={(e) => setNewQty(e.target.value)} placeholder="e.g. 100000" className={`${inputCls} w-40 tabular-nums`} />
                 </div>
-              )}
-            </div>
+                <p className="text-[11px] text-zinc-500">
+                  Number is automatic: BOM-{style.styleNo}-{String(style.season || '').replace(/\s+/g, '-')}-NN
+                </p>
+                <div className="ml-auto flex gap-2">
+                  <button type="button" onClick={() => setNewBom(false)} className={btnSecondary}>Cancel</button>
+                  <button type="submit" disabled={busy} className={btnPrimary}>{busy ? 'Creating…' : 'Create BOM'}</button>
+                </div>
+              </form>
+            ) : null}
+
+            {style.boms.length === 0 ? (
+              <p className="rounded-md border border-dashed border-zinc-300 bg-zinc-50 px-3 py-3 text-center text-xs text-zinc-500">
+                This style has no BOM yet. Select New BOM to add the first one.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {style.boms.map((b) => (
+                  <button
+                    key={b.bomId}
+                    type="button"
+                    onClick={() => chooseBom(b.bomId)}
+                    aria-pressed={b.bomId === bomId}
+                    className={`rounded-md border px-3 py-1.5 text-left text-xs ${b.bomId === bomId ? 'border-teal-700 bg-teal-50' : 'border-zinc-300 bg-white hover:bg-zinc-50'} ${focus}`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className="font-semibold">{b.bomNo}</span>
+                      <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${STATUS_CLS[b.status] || 'border-zinc-300 bg-zinc-50 text-zinc-600'}`}>{statusLabel(b.status)}</span>
+                    </span>
+                    <span className="mt-0.5 block tabular-nums text-zinc-600">
+                      {fmtQty(b.qty)} pcs · {b.rows.length} rows · {fmtMoney(b.totalPrice)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
 
-          {/* BOM editor */}
           {!bom ? (
-            <div className="rounded-md border border-dashed border-zinc-300 bg-white px-4 py-8 text-center text-sm text-zinc-500">
+            <div className="rounded-md border border-dashed border-zinc-300 bg-white px-4 py-8 text-center text-xs text-zinc-500">
               Create a BOM above to add the materials.
             </div>
           ) : (
             <>
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-300 bg-white px-3 py-1.5">
+              {/* Toolbar */}
+              <div className="sticky top-0 z-20 mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-300 bg-white px-3 py-1">
                 <p className="text-xs text-zinc-500">
-                  <span className="font-semibold text-zinc-900">{bom.bomNo}</span> · <span className="tabular-nums">{fmtQty(bom.qty)}</span> pcs ·{' '}
-                  <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${STATUS_CLS[bom.status]}`}>{bom.status}</span> ·{' '}
+                  <span className="font-semibold text-zinc-900">{bom.bomNo}</span> · {fmtQty(bom.qty)} pcs ·{' '}
+                  <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${STATUS_CLS[bom.status]}`}>{statusLabel(bom.status)}</span> ·{' '}
                   <span className="tabular-nums">{rows.length}</span> rows · total{' '}
                   <span className="font-semibold tabular-nums text-teal-800">{fmtMoney(totalPrice)}</span>
                   {dirty ? ' · unsaved changes' : ''}
-                  {!canEdit ? ' · view only, with CAD' : ''}
+                  {!canEdit ? ' · view only, with CAD' : ' · Enter/↑↓ move, Ctrl+Z undo, drag the corner square to fill, paste from Excel works'}
                 </p>
-                <div className="flex flex-wrap gap-2">
-                  {canEdit ? (
-                    <>
-                      <button type="button" onClick={deleteBom} disabled={busy || saving} className={btnDanger}>
-                        <span className="inline-flex items-center gap-1">
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Delete BOM
-                        </span>
-                      </button>
-                      <button type="button" onClick={save} disabled={!dirty || saving || busy} className={btnPrimary}>
-                        <span className="inline-flex items-center gap-1">
-                          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Save className="h-3.5 w-3.5" aria-hidden="true" />}
-                          {saving ? 'Saving…' : 'Save BOM'}
-                        </span>
-                      </button>
-                      <button type="button" onClick={sendToCad} disabled={saving || busy || !rows.length} className={btnPrimary} title="Send this BOM to the CAD page">
-                        <span className="inline-flex items-center gap-1">
-                          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Send className="h-3.5 w-3.5" aria-hidden="true" />}
-                          CAD Proceed
-                        </span>
-                      </button>
-                    </>
-                  ) : (
-                    <span className="text-xs text-amber-800">This BOM is with CAD. It comes back here after CAD proceeds to Sales.</span>
-                  )}
-                </div>
+                {canEdit ? (
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={deleteBom} disabled={busy || saving} className={btnDanger}>
+                      <span className="inline-flex items-center gap-1.5">
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Delete BOM
+                      </span>
+                    </button>
+                    <button type="button" onClick={revert} disabled={!dirty || saving} className={btnSecondary}>Revert</button>
+                    <button type="button" onClick={save} disabled={!dirty || saving || busy} className={btnPrimary}>
+                      <span className="inline-flex items-center gap-1.5">
+                        {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Save className="h-3.5 w-3.5" aria-hidden="true" />}
+                        {saving ? 'Saving…' : 'Save BOM'}
+                      </span>
+                    </button>
+                    <button type="button" onClick={sendToCad} disabled={saving || busy || !rows.length} className={btnPrimary} title="Send this BOM to the CAD page">
+                      <span className="inline-flex items-center gap-1.5">
+                        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Send className="h-3.5 w-3.5" aria-hidden="true" />}
+                        CAD Proceed
+                      </span>
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-xs text-amber-800">This BOM is with CAD. It comes back here after CAD proceeds to Sales.</span>
+                )}
               </div>
 
               <p className="mb-1.5 text-[11px] text-zinc-500">
-                Total price = unit price × BOM quantity. After CAD enters the consumption it becomes unit price × consumption × BOM quantity.
-                Consumption is read-only here, because the CAD team enters it.
+                Required Qty = consumption × BOM qty × (1 + wastage %). Consumption is entered by the CAD team, so Required Qty shows 0 until CAD proceeds.
+                Total price = unit price × BOM qty, then unit price × consumption × BOM qty after CAD.
               </p>
 
-              <div className="overflow-auto rounded-md border border-zinc-300 bg-white">
-                <div className="w-max min-w-full">
+              {/* ONE custom scroller for every category. */}
+              <HScroll>
+                <div id="bom-tables" className="w-max min-w-full">
                   {CATEGORIES.map((cat, ci) => {
                     const items = rows.map((row, i) => ({ row, i })).filter((x) => x.row.category === cat);
                     return (
                       <section key={cat} className={ci > 0 ? 'border-t border-zinc-300' : ''}>
-                        <div className="flex items-center gap-3 border-b border-zinc-300 bg-zinc-50 px-2 py-1">
-                          <h4 className="text-xs font-semibold">
-                            {cat} <span className="font-normal tabular-nums text-zinc-500">({items.length})</span>
-                          </h4>
-                          {canEdit ? (
-                            <button type="button" onClick={() => addRow(cat)} className={`${btnSecondary} py-0.5`}>
-                              <span className="inline-flex items-center gap-1">
-                                <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add row
-                              </span>
-                            </button>
-                          ) : null}
+                        <div className="border-b border-zinc-300 bg-zinc-50 py-0.5">
+                          <div className="sticky left-0 inline-flex items-center gap-3 px-2">
+                            <h4 className="text-xs font-semibold">
+                              {cat} <span className="font-normal tabular-nums text-zinc-500">({items.length})</span>
+                            </h4>
+                            {canEdit ? (
+                              <button type="button" onClick={() => addRow(cat)} className={`${btnSecondary} py-0.5`}>
+                                <span className="inline-flex items-center gap-1"><Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add row</span>
+                              </button>
+                            ) : null}
+                          </div>
                         </div>
-                        <table className="table-fixed border-collapse" style={{ width: tableWidth }}>
+                        <table className="table-fixed border-collapse text-left" style={{ width: tableWidth }}>
                           <colgroup>
-                            <col style={{ width: 40 }} />
-                            {COLS.map((c) => (
-                              <col key={c.key} style={{ width: c.w }} />
-                            ))}
-                            <col style={{ width: 120 }} />
-                            <col style={{ width: 110 }} />
-                            <col style={{ width: 110 }} />
-                            {canEdit ? <col style={{ width: 40 }} /> : null}
+                            <col style={{ width: SL_W }} />
+                            {COLS.map((c) => <col key={c.key} style={{ width: c.w }} />)}
+                            {CALC_COLS.map((label) => <col key={label} style={{ width: CALC_W }} />)}
+                            <col style={{ width: PRICE_W }} />
+                            <col style={{ width: TOTAL_W }} />
+                            {canEdit ? <col style={{ width: ACTION_W }} /> : null}
                           </colgroup>
                           <thead>
                             <tr>
                               <th className={th}>SL</th>
                               {COLS.map((c) => (
                                 <th key={c.key} className={th}>
-                                  {c.label}
-                                  {c.required ? <span className="text-red-700"> *</span> : null}
+                                  {c.label}{c.required ? <span className="text-red-700"> *</span> : null}
                                 </th>
                               ))}
-                              <th className={`${th} bg-teal-50 text-right text-teal-800`}>Unit Price ($)</th>
-                              <th className={`${th} bg-teal-50 text-right text-teal-800`}>Total Price ($)</th>
-                              <th className={`${th} bg-amber-50 text-right text-amber-800`}>Consumption (CAD)</th>
+                              {CALC_COLS.map((label) => <th key={label} className={th}>{label}</th>)}
+                              <th className={thPrice}>Unit Price ($)</th>
+                              <th className={thPrice}>Total Price ($)</th>
                               {canEdit ? <th className={th} /> : null}
                             </tr>
                           </thead>
                           <tbody>
                             {items.length === 0 ? (
                               <tr>
-                                <td colSpan={1 + COLS.length + 3 + (canEdit ? 1 : 0)} className="border border-zinc-300 px-3 py-1.5 text-xs text-zinc-500">
-                                  No {cat} rows.{canEdit ? ' Add a row to start.' : ''}
+                                <td colSpan={1 + COLS.length + CALC_COLS.length + 2 + (canEdit ? 1 : 0)} className="border border-zinc-300 px-3 py-1 text-xs text-zinc-500">
+                                  <span className="sticky left-3">No {cat} rows.{canEdit ? ' Add a row or paste cells from Excel.' : ''}</span>
                                 </td>
                               </tr>
                             ) : (
-                              items.map(({ row, i }, r) => (
-                                <tr key={row.rowId || `new-${i}`}>
-                                  <td className="border border-zinc-300 bg-zinc-100 text-center text-[11px] tabular-nums text-zinc-500">{r + 1}</td>
-                                  {COLS.map((c) => (
-                                    <td key={c.key} className={td}>
-                                      {c.type === 'select' ? (
-                                        <select
-                                          value={row[c.key] ?? ''}
-                                          onChange={(e) => setCell(i, c.key, e.target.value)}
-                                          disabled={!canEdit}
-                                          aria-label={`${c.label} ${cat} row ${r + 1}`}
-                                          className={cell}
+                              items.map(({ row, i }, r) => {
+                                const required = requiredOf(row);
+                                const ordered = Number(row.orderedQty) || 0;
+                                const remaining = round3(required - ordered);
+                                const locked = ordered > 0; // on a purchase order
+                                return (
+                                  <tr key={row.rowId || `new-${i}`}>
+                                    <td className="border border-zinc-300 bg-zinc-100 text-center text-[11px] tabular-nums text-zinc-500">{r + 1}</td>
+                                    {COLS.map((c, k) => {
+                                      if (c.auto) {
+                                        return (
+                                          <td key={c.key} className={td}>
+                                            <input
+                                              value={autoValue(c.key)}
+                                              readOnly
+                                              tabIndex={-1}
+                                              aria-label={`${c.label} ${cat} row ${r + 1} (from the selected style)`}
+                                              title="Filled automatically from the selected style"
+                                              className={autoCell}
+                                            />
+                                          </td>
+                                        );
+                                      }
+                                      if (c.ro) {
+                                        return (
+                                          <td key={c.key} className={roCell} title="Entered by the CAD team">
+                                            {Number(row[c.key]) > 0 ? fmtQty(row[c.key]) : <span className="text-zinc-400">—</span>}
+                                          </td>
+                                        );
+                                      }
+                                      const num = c.type === 'number';
+                                      const common = {
+                                        'data-cell': `${ci}-${r}-${k}`,
+                                        'aria-label': `${c.label} ${cat} row ${r + 1}`,
+                                        value: row[c.key] ?? '',
+                                        onChange: (e) => setCell(i, c.key, e.target.value),
+                                        onKeyDown: (e) => onKey(e, ci, r, k),
+                                        onFocus: () => setAct(`${ci}-${r}-${k}`),
+                                        // supplier and unit are frozen once the material is on a PO
+                                        disabled: !canEdit || (locked && (c.key === 'supplier' || c.key === 'unit')),
+                                        className: `${cell} ${num ? 'text-right tabular-nums' : ''}`,
+                                      };
+                                      return (
+                                        <td key={c.key} className={`${td} relative`}>
+                                          {c.type === 'select' ? (
+                                            <select {...common}>
+                                              <option value="" />
+                                              {c.options.map((o) => <option key={o}>{o}</option>)}
+                                            </select>
+                                          ) : (
+                                            <input {...common} type={num ? 'number' : 'text'} min={num ? 0 : undefined} max={num ? c.max : undefined} step={num ? 'any' : undefined} onPaste={(e) => onPaste(e, cat, r, k)} />
+                                          )}
+                                          {canEdit && act === `${ci}-${r}-${k}` ? (
+                                            <span onPointerDown={(e) => startFill(e, ci, cat, r, k)} title="Drag down to fill" className="absolute -bottom-0.5 -right-0.5 z-10 h-2 w-2 cursor-crosshair bg-teal-700" />
+                                          ) : null}
+                                        </td>
+                                      );
+                                    })}
+                                    <td className={`${calcCell} font-semibold text-zinc-900`}>{fmtQty(required)}</td>
+                                    <td className={`${calcCell} text-zinc-700`}>{fmtQty(ordered)}</td>
+                                    <td className={`${calcCell} font-semibold ${remaining < 0 ? 'text-red-700' : 'text-teal-800'}`}>{fmtQty(remaining)}</td>
+                                    <td className={`${td} relative`}>
+                                      <input
+                                        data-cell={`${ci}-${r}-${PRICE_IDX}`}
+                                        type="number"
+                                        min={0}
+                                        step="0.01"
+                                        value={row.unitPrice ?? 0}
+                                        onChange={(e) => setCell(i, 'unitPrice', e.target.value)}
+                                        onKeyDown={(e) => onKey(e, ci, r, PRICE_IDX)}
+                                        onFocus={() => setAct(`${ci}-${r}-${PRICE_IDX}`)}
+                                        onPaste={(e) => onPaste(e, cat, r, PRICE_IDX)}
+                                        disabled={!canEdit}
+                                        aria-label={`Unit price ${cat} row ${r + 1}`}
+                                        className={`${cell} text-right tabular-nums`}
+                                      />
+                                      {canEdit && act === `${ci}-${r}-${PRICE_IDX}` ? (
+                                        <span onPointerDown={(e) => startFill(e, ci, cat, r, PRICE_IDX)} title="Drag down to fill" className="absolute -bottom-0.5 -right-0.5 z-10 h-2 w-2 cursor-crosshair bg-teal-700" />
+                                      ) : null}
+                                    </td>
+                                    <td className={`${calcCell} font-semibold text-teal-800`}>{fmtMoney(priceOf(row, bomQty))}</td>
+                                    {canEdit ? (
+                                      <td className={td}>
+                                        <button
+                                          type="button"
+                                          onClick={() => removeRow(i)}
+                                          disabled={locked}
+                                          title={locked ? 'On a purchase order. Cancel the PO first.' : undefined}
+                                          aria-label={`Delete ${cat} row ${r + 1}`}
+                                          className={`h-5 w-full text-red-700 hover:bg-red-50 disabled:opacity-30 disabled:hover:bg-transparent ${focus}`}
                                         >
-                                          <option value="" />
-                                          {c.options.map((o) => (
-                                            <option key={o}>{o}</option>
-                                          ))}
-                                        </select>
-                                      ) : (
-                                        <input
-                                          value={row[c.key] ?? ''}
-                                          onChange={(e) => setCell(i, c.key, e.target.value)}
-                                          disabled={!canEdit}
-                                          aria-label={`${c.label} ${cat} row ${r + 1}`}
-                                          className={cell}
-                                        />
-                                      )}
-                                    </td>
-                                  ))}
-                                  <td className={td}>
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      step="0.01"
-                                      value={row.unitPrice ?? 0}
-                                      onChange={(e) => setCell(i, 'unitPrice', e.target.value)}
-                                      disabled={!canEdit}
-                                      aria-label={`Unit price ${cat} row ${r + 1}`}
-                                      className={`${cell} text-right tabular-nums`}
-                                    />
-                                  </td>
-                                  <td className={`${calcCell} font-semibold text-teal-800`}>{fmtMoney(priceOf(row, bomQty))}</td>
-                                  <td className={`${calcCell} ${Number(row.consumption) > 0 ? 'text-zinc-900' : 'text-zinc-400'}`}>
-                                    {Number(row.consumption) > 0 ? fmtQty(row.consumption) : '—'}
-                                  </td>
-                                  {canEdit ? (
-                                    <td className={td}>
-                                      <button
-                                        type="button"
-                                        onClick={() => removeRow(i)}
-                                        aria-label={`Delete ${cat} row ${r + 1}`}
-                                        className={`h-6 w-full text-red-700 hover:bg-red-50 ${focus}`}
-                                      >
-                                        <Trash2 className="mx-auto h-3.5 w-3.5" aria-hidden="true" />
-                                      </button>
-                                    </td>
-                                  ) : null}
-                                </tr>
-                              ))
+                                          <Trash2 className="mx-auto h-3.5 w-3.5" aria-hidden="true" />
+                                        </button>
+                                      </td>
+                                    ) : null}
+                                  </tr>
+                                );
+                              })
                             )}
                           </tbody>
                         </table>
@@ -690,7 +1057,7 @@ function BookingBom({ user }) {
                     );
                   })}
                 </div>
-              </div>
+              </HScroll>
             </>
           )}
         </>
