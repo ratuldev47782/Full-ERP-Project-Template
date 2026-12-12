@@ -537,9 +537,13 @@ function SalesStyleList({ user }) {
                     aria-label="Choose style image"
                     className={`flex h-20 w-20 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-dashed border-zinc-300 bg-zinc-50 text-zinc-400 hover:border-teal-700 hover:text-teal-800 ${focus}`}
                   >
-                    {preview || existingImage ? (
+                    {preview || existingImage || rdImage ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={preview || `${API_URL}${existingImage}`} alt="Style preview" className="h-full w-full object-cover" />
+                      <img
+                        src={preview || (existingImage ? `${API_URL}${existingImage}` : `${API_URL}${rdImage}`)}
+                        alt="Style preview"
+                        className="h-full w-full object-cover"
+                      />
                     ) : (
                       <ImagePlus className="h-6 w-6" aria-hidden="true" />
                     )}
