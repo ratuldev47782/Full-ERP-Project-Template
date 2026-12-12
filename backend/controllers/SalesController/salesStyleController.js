@@ -4,8 +4,12 @@
  * Sales Style List: list, create, edit and delete the styles of the Sales team.
  * Requires the x-user-id header (authMiddleware sets req.currentUser).
  *
- * A style is identified by style no + model code + season.
+ * A style is identified by style no + model code + season, so the same style and
+ * model can be registered again in another season.
  * No role check: every signed-in user can work with these records.
+ * rd-lookup: gives the common info of an R&D style (customer, brand, description,
+ * color, product type, image) so the Sales form can fill it when the user types
+ * only the style no and the model.
  *
  * Edit rule:   style no, model code and season are locked once the style has a BOM.
  * Delete rule: only when the style has no BOM. Delete the BOMs first.
@@ -18,7 +22,7 @@ const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
 
-const { SalesStyle } = require('../../models/model');
+const { SalesStyle, Style } = require('../../models/model');
 const { HttpError } = require('../userControllers/userController');
 const { round3 } = require('../DevelopmentControllers/requirements');
 
@@ -38,6 +42,8 @@ const upload = multer({
 const uploadStyleImage = upload.single('image');
 
 const SUPPLY_METHODS = ['CPT MAX', 'MTS', 'MTO', 'FULL LEADTIME', 'Other'];
+
+const norm = (value) => String(value || '').trim().toUpperCase();
 
 const removeFile = (publicPath) => {
   if (!publicPath) return;
@@ -114,6 +120,7 @@ function readFields(req) {
 
   return {
     removeImage: Boolean(data.removeImage),
+    rdStyleId: String(data.rdStyleId || '').trim(), // R&D style to copy the image from
     fields: {
       customer: data.customer,
       brandName: data.brandName,
@@ -144,6 +151,76 @@ const mapSaveError = (error) => {
   return error;
 };
 
+/**
+ * GET /api/sales/styles/rd-lookup?styleNo=&modelCode=&season=
+ * The R&D style with this style no + model code + season.
+ * The Sales form fills the common info from it.
+ */
+async function lookupRdStyle(req, res, next) {
+  try {
+    const styleNo = norm(req.query.styleNo);
+    const modelCode = norm(req.query.modelCode);
+    const season = norm(req.query.season);
+    if (!styleNo || !modelCode || !season) return res.json({ matches: [] });
+
+    const found = await Style.find({ styleNo, modelCode, season }).sort({ createdAt: -1 }).lean();
+    res.json({
+      matches: found.map((s) => ({
+        id: String(s._id),
+        styleNo: s.styleNo,
+        modelCode: s.modelCode,
+        season: s.season,
+        seasonType: s.seasonType,
+        year: s.year,
+        customer: s.customer,
+        brandName: s.brandName,
+        description: s.description || '',
+        colorName: s.colorName,
+        productType: s.productType,
+        image: s.image || null,
+      })),
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * GET /api/sales/styles/check?styleNo=&modelCode=&season=&excludeId=
+ * count     = how many Sales records already use this style no
+ * duplicate = this exact style no + model code + season is already registered
+ */
+async function checkSalesStyle(req, res, next) {
+  try {
+    const styleNo = norm(req.query.styleNo);
+    const modelCode = norm(req.query.modelCode);
+    const season = norm(req.query.season);
+    const excludeId = String(req.query.excludeId || '').trim();
+    const notSelf = excludeId && SalesStyle.base.isValidObjectId(excludeId) ? { _id: { $ne: excludeId } } : {};
+
+    const count = styleNo ? await SalesStyle.countDocuments({ styleNo, ...notSelf }) : 0;
+    const duplicate = styleNo && modelCode && season ? Boolean(await SalesStyle.exists({ styleNo, modelCode, season, ...notSelf })) : false;
+    res.json({ count, duplicate });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** Copies the R&D image, so the new style owns its own file. Null when there is none. */
+async function copyRdImage(rdStyleId) {
+  if (!rdStyleId || !Style.base.isValidObjectId(rdStyleId)) return null;
+  try {
+    const rd = await Style.findById(rdStyleId).lean();
+    if (!rd || !rd.image) return null;
+    const source = path.join(UPLOAD_DIR, path.basename(rd.image));
+    const name = `${crypto.randomUUID()}${path.extname(source)}`;
+    await fs.promises.copyFile(source, path.join(UPLOAD_DIR, name));
+    return `/uploads/${name}`;
+  } catch {
+    return null; // the R&D image file is missing: save the style without an image
+  }
+}
+
 /** GET /api/sales/styles */
 async function listSalesStyles(req, res, next) {
   try {
@@ -156,9 +233,13 @@ async function listSalesStyles(req, res, next) {
 
 /** POST /api/sales/styles */
 async function createStyle(req, res, next) {
-  const newImage = req.file ? `/uploads/${req.file.filename}` : null;
+  const uploaded = req.file ? `/uploads/${req.file.filename}` : null;
+  let newImage = uploaded;
   try {
-    const { fields } = readFields(req);
+    const { fields, rdStyleId } = readFields(req);
+
+    // No upload: take the image of the R&D style the form was filled from.
+    if (!uploaded) newImage = await copyRdImage(rdStyleId);
 
     const style = await SalesStyle.create({
       ...fields,
@@ -233,4 +314,4 @@ async function deleteStyle(req, res, next) {
   }
 }
 
-module.exports = { uploadStyleImage, listSalesStyles, createStyle, updateStyle, deleteStyle };
+module.exports = { uploadStyleImage, listSalesStyles, lookupRdStyle, checkSalesStyle, createStyle, updateStyle, deleteStyle };

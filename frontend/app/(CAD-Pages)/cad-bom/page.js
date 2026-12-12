@@ -87,7 +87,7 @@ function CadBom({ user }) {
     try {
       const res = await fetch(`${API}/cad/boms`, { headers: authHeaders(u) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not load the BOMs.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not load the BOMs.');
 
       const list = data.boms || [];
       setBoms(list);
@@ -154,7 +154,7 @@ function CadBom({ user }) {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not save the consumption.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not save the consumption.');
 
       setBoms((prev) => prev.map((b) => (b.bomId === data.bom.bomId ? { ...data.bom } : b)));
       setRows(data.bom.rows.map((r) => ({ ...r })));
@@ -179,7 +179,7 @@ function CadBom({ user }) {
     try {
       const res = await fetch(`${API}/cad/boms/${bom.bomId}/proceed`, { method: 'PATCH', headers: authHeaders(user) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not proceed to Sales.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not proceed to Sales.');
 
       const left = boms.filter((b) => b.bomId !== bom.bomId);
       setBoms(left);

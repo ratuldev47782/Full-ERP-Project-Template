@@ -141,7 +141,7 @@ function PurchaseOrders({ user }) {
     async (url, opts = {}) => {
       const res = await fetch(`${API}${url}`, { ...opts, headers: { ...authHeaders(user), ...(opts.headers || {}) } });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Request failed.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Request failed.');
       return data;
     },
     [user]

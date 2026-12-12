@@ -334,7 +334,7 @@ function BomRegistration({ user }) {
       try {
         const res = await fetch(`${API}/styles`, { headers: authHeaders(user) });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.message || 'Could not load styles.');
+        if (!res.ok) throw new Error(data.error || data.message || 'Could not load styles.');
         setStyles(data.styles || []);
       } catch (err) {
         setMessage({ type: 'error', text: err.message });
@@ -374,7 +374,7 @@ function BomRegistration({ user }) {
     try {
       const res = await fetch(`${API}/bom?${bomQuery(s)}`, { headers: authHeaders(user) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not load the BOM.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not load the BOM.');
       setBomDoc(data.bom);
       loadRows(data.bom);
     } catch (err) {
@@ -521,7 +521,7 @@ function BomRegistration({ user }) {
         body: JSON.stringify({ styleNo: selected.styleNo, modelCode: selected.modelCode, season: selected.season, rows: sorted }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not save the BOM.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not save the BOM.');
       setBomDoc(data.bom);
       loadRows(data.bom);
       setDirty(false);
@@ -541,7 +541,7 @@ function BomRegistration({ user }) {
     try {
       const res = await fetch(`${API}/bom?${bomQuery(selected)}`, { method: 'DELETE', headers: authHeaders(user) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not delete the BOM.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not delete the BOM.');
       setBomDoc(null);
       hist.current = [];
       setRows([]);

@@ -4,7 +4,7 @@
 
 import { ImagePlus, Loader2, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AppShell, { API_URL } from '../../components/AppShell';
 
 /* ---------- theme constants (Flat Teal & Zinc) ---------- */
@@ -63,6 +63,20 @@ const emptyForm = () => ({
 });
 
 const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
+const norm = (v) => String(v || '').trim().toUpperCase();
+
+// Status text of the R&D lookup and of the duplicate check.
+const rdText = ({ status, matches, season }) => {
+  if (status === 'checking') return 'Checking the R&D Style List…';
+  if (status === 'error') return 'Could not check the R&D Style List. Check the server and try again.';
+  if (status === 'found') {
+    return `R&D style found (${matches[0].season}). Common info filled from the R&D Style List and can be changed.`;
+  }
+  if (status === 'none') {
+    return `No R&D style for this style no + model in ${season}. Fill the details, or register the style in the R&D Style List first.`;
+  }
+  return 'Type the style no, the model and the season to fill the common info from the R&D Style List.';
+};
 
 function Field({ label, required, hint, children, className = '' }) {
   return (
@@ -89,6 +103,11 @@ function SalesStyleList({ user }) {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
   const [query, setQuery] = useState('');
+  const [rdLookup, setRdLookup] = useState({ status: 'idle', matches: [] }); // R&D style lookup
+  const [rdMatch, setRdMatch] = useState(null); // R&D style the info came from
+  const [rdImage, setRdImage] = useState(null); // R&D image, used when the user uploads none
+  const [dupState, setDupState] = useState({ status: 'idle', count: 0, duplicate: false });
+  const filledRef = useRef(''); // style no + model + season already filled, so typing elsewhere keeps the edits
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const season = form.seasonType && form.year ? `${form.seasonType} ${form.year}` : '';
@@ -114,7 +133,7 @@ function SalesStyleList({ user }) {
     try {
       const res = await fetch(`${API}/sales/styles`, { headers: authHeaders(u) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not load styles.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not load styles.');
       setStyles(data.styles || []);
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
@@ -126,6 +145,79 @@ function SalesStyleList({ user }) {
   useEffect(() => {
     load(user);
   }, [load, user]);
+
+  /* ---------- R&D style lookup: style no + model + season fills the common info ---------- */
+  useEffect(() => {
+    const no = form.styleNo.trim();
+    const model = form.modelCode.trim();
+    if (editing || no.length < 2 || !model || !season) {
+      setRdLookup({ status: 'idle', matches: [] });
+      return undefined;
+    }
+    setRdLookup({ status: 'checking', matches: [] });
+    const t = setTimeout(async () => {
+      try {
+        const qs = new URLSearchParams({ styleNo: no, modelCode: model, season });
+        const res = await fetch(`${API}/sales/styles/rd-lookup?${qs}`, { headers: authHeaders(user) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || data.message || 'Could not check the R&D Style List.');
+        const matches = data.matches || [];
+        setRdLookup({ status: matches.length ? 'found' : 'none', matches });
+      } catch {
+        setRdLookup({ status: 'error', matches: [] });
+      }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [form.styleNo, form.modelCode, season, user, editing]);
+
+  // Fill once per style no + model + season, so a changed color or brand is not overwritten.
+  useEffect(() => {
+    if (editing || rdLookup.status !== 'found') return;
+    const key = `${norm(form.styleNo)}|${norm(form.modelCode)}|${norm(season)}`;
+    if (filledRef.current === key) return;
+    const m = rdLookup.matches[0];
+    if (!m) return;
+    filledRef.current = key;
+    setRdMatch(m);
+    setRdImage(m.image || null);
+    setForm((f) => ({
+      ...f,
+      customer: m.customer || f.customer,
+      brandName: m.brandName || f.brandName,
+      description: m.description || f.description,
+      colorName: m.colorName || f.colorName,
+      productType: m.productType || f.productType,
+      seasonType: f.seasonType || m.seasonType || '',
+      year: f.year || m.year || '',
+    }));
+  }, [rdLookup, editing, form.styleNo, form.modelCode, season]);
+
+  /* ---------- duplicate check: same style no + model + season is not allowed ---------- */
+  useEffect(() => {
+    const no = form.styleNo.trim();
+    if (no.length < 2 || !form.seasonType || !form.year) {
+      setDupState({ status: 'idle', count: 0, duplicate: false });
+      return undefined;
+    }
+    setDupState({ status: 'checking', count: 0, duplicate: false });
+    const t = setTimeout(async () => {
+      try {
+        const qs = new URLSearchParams({
+          styleNo: no,
+          modelCode: form.modelCode.trim(),
+          season,
+          excludeId: editing?.id || '',
+        });
+        const res = await fetch(`${API}/sales/styles/check?${qs}`, { headers: authHeaders(user) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || data.message || 'Could not check the style.');
+        setDupState({ status: 'done', count: data.count || 0, duplicate: Boolean(data.duplicate) });
+      } catch {
+        setDupState({ status: 'idle', count: 0, duplicate: false });
+      }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [form.styleNo, form.modelCode, form.seasonType, form.year, season, user, editing?.id]);
 
   /* ---------- image ---------- */
   const pickImage = (e) => {
@@ -161,6 +253,11 @@ function SalesStyleList({ user }) {
   const reset = () => {
     setForm(emptyForm());
     clearImage();
+    setRdLookup({ status: 'idle', matches: [] });
+    setRdMatch(null);
+    setRdImage(null);
+    setDupState({ status: 'idle', count: 0, duplicate: false });
+    filledRef.current = '';
   };
 
   const openNew = () => {
@@ -212,6 +309,9 @@ function SalesStyleList({ user }) {
       ['supplyMethod', 'Supply method'],
     ];
     for (const [key, label] of required) if (!String(form[key]).trim()) return `${label} is required.`;
+    if (dupState.duplicate) {
+      return `Style no ${norm(form.styleNo)} + model ${norm(form.modelCode)} is already registered in this season (${season}). Choose another season.`;
+    }
     if (form.supplyMethod === 'Other' && !form.supplyMethodOther.trim()) return 'Type the supply method name for "Other".';
     if (!(Number(form.totalOrderQty) >= 1)) return 'Total order quantity must be at least 1.';
     if (form.fob === '' || Number(form.fob) < 0) return 'FOB per piece cannot be negative.';
@@ -234,6 +334,8 @@ function SalesStyleList({ user }) {
         ...form,
         season,
         sizes: form.sizes.filter((s) => s.size.trim() && Number(s.qty) > 0).map((s) => ({ size: s.size.trim(), qty: Number(s.qty) })),
+        // New style without an upload: the server copies the R&D image.
+        rdStyleId: !editing && !image && rdImage && rdMatch ? rdMatch.id : '',
         removeImage: Boolean(editing?.image && !existingImage && !image),
       };
       body.append('data', JSON.stringify(payload));
@@ -245,7 +347,7 @@ function SalesStyleList({ user }) {
         body,
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not save the style.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not save the style.');
 
       setMessage({
         type: 'ok',
@@ -275,7 +377,7 @@ function SalesStyleList({ user }) {
     try {
       const res = await fetch(`${API}/sales/styles/${s.id}`, { method: 'DELETE', headers: authHeaders(user) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not delete the style.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not delete the style.');
       setMessage({ type: 'ok', text: `Style ${s.styleNo} / ${s.modelCode} (${s.season}) deleted.` });
       load(user);
     } catch (err) {
@@ -364,6 +466,70 @@ function SalesStyleList({ user }) {
                 </div>
               ) : null}
 
+              {/* Style no / model first: they fill the common info from the R&D Style List */}
+              <div className="grid gap-3 md:grid-cols-2">
+                <Field label="Style no" required>
+                  <input value={form.styleNo} onChange={set('styleNo')} disabled={lockKey} placeholder="Enter style no, e.g. 123" className={inputCls} />
+                </Field>
+                <Field label="Model" required hint="Style no + model + season must be unique.">
+                  <input value={form.modelCode} onChange={set('modelCode')} disabled={lockKey} placeholder="Enter model, e.g. 8573837" className={inputCls} />
+                </Field>
+              </div>
+
+              {/* Season */}
+              <div className="grid gap-3 md:grid-cols-3">
+                <Field label="Season type" required>
+                  <select value={form.seasonType} onChange={set('seasonType')} disabled={lockKey} className={inputCls}>
+                    <option value="">Select season</option>
+                    {SEASON_TYPES.map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Year" required>
+                  <select value={form.year} onChange={set('year')} disabled={lockKey} className={inputCls}>
+                    <option value="">Select year</option>
+                    {YEARS.map((y) => (
+                      <option key={y}>{y}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Season" required hint="Combined from season type and year.">
+                  <div className="relative">
+                    <input value={season} readOnly placeholder="Select season & year" className={`${inputCls} bg-zinc-50 pr-14 font-medium text-teal-800`} />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md border border-zinc-300 bg-white px-1.5 py-0.5 text-[11px] text-zinc-500">
+                      Auto
+                    </span>
+                  </div>
+                </Field>
+              </div>
+
+              {/* R&D lookup + duplicate status */}
+              <div className="space-y-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700">
+                <div className="flex items-center gap-2">
+                  {rdLookup.status === 'checking' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-500 motion-reduce:animate-none" aria-hidden="true" />
+                  ) : (
+                    <span
+                      className={`inline-block h-2.5 w-2.5 rounded-full ${
+                        rdLookup.status === 'found' ? 'bg-teal-700' : rdLookup.status === 'none' ? 'bg-amber-600' : 'bg-zinc-400'
+                      }`}
+                    />
+                  )}
+                  <span className="font-medium text-zinc-900">R&amp;D style:</span>
+                  <span>{rdText({ ...rdLookup, season })}</span>
+                </div>
+                {dupState.duplicate ? (
+                  <p className="font-medium text-red-700">
+                    Style no + model + season {season} is already registered in this Style List. Change the season to register the same style again.
+                  </p>
+                ) : dupState.status === 'done' && dupState.count > 0 ? (
+                  <p>
+                    This style no has {dupState.count} record{dupState.count === 1 ? '' : 's'} here. You can add another one with a different model or season.
+                  </p>
+                ) : null}
+              </div>
+
               {/* Image */}
               <div className="flex items-center gap-3">
                 <div className="relative shrink-0">
@@ -396,6 +562,9 @@ function SalesStyleList({ user }) {
                 <div>
                   <p className="text-xs font-medium text-zinc-700">Style image</p>
                   <p className="text-[11px] text-zinc-500">JPG, PNG, GIF or WEBP, max 5MB</p>
+                  {!preview && !existingImage && rdImage ? (
+                    <p className="text-[11px] font-medium text-teal-800">Image will be copied from the R&D style.</p>
+                  ) : null}
                 </div>
               </div>
 
@@ -414,49 +583,13 @@ function SalesStyleList({ user }) {
                 </Field>
               </div>
 
-              {/* Season */}
-              <div className="grid gap-3 md:grid-cols-3">
-                <Field label="Season type" required>
-                  <select value={form.seasonType} onChange={set('seasonType')} disabled={lockKey} className={inputCls}>
-                    <option value="">Select season</option>
-                    {SEASON_TYPES.map((s) => (
-                      <option key={s}>{s}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Year" required>
-                  <select value={form.year} onChange={set('year')} disabled={lockKey} className={inputCls}>
-                    <option value="">Select year</option>
-                    {YEARS.map((y) => (
-                      <option key={y}>{y}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Season" required hint="Combined from season type and year.">
-                  <div className="relative">
-                    <input value={season} readOnly placeholder="Select season & year" className={`${inputCls} bg-zinc-50 pr-14 font-medium text-teal-800`} />
-                    <span className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md border border-zinc-300 bg-white px-1.5 py-0.5 text-[11px] text-zinc-500">
-                      Auto
-                    </span>
-                  </div>
-                </Field>
-              </div>
+              {/* Description */}
+              <Field label="Style / product description">
+                <textarea value={form.description} onChange={set('description')} rows={2} placeholder="Type style description" className={`${inputCls} resize-y`} />
+              </Field>
 
-              {/* Style / description */}
+              {/* Color / product */}
               <div className="grid gap-3 md:grid-cols-2">
-                <Field label="Style no" required>
-                  <input value={form.styleNo} onChange={set('styleNo')} disabled={lockKey} placeholder="Enter style no, e.g. 123" className={inputCls} />
-                </Field>
-                <Field label="Style / product description">
-                  <textarea value={form.description} onChange={set('description')} rows={2} placeholder="Type style description" className={`${inputCls} resize-y`} />
-                </Field>
-              </div>
-
-              {/* Model / color / product */}
-              <div className="grid gap-3 md:grid-cols-3">
-                <Field label="Model" required>
-                  <input value={form.modelCode} onChange={set('modelCode')} disabled={lockKey} placeholder="Enter model, e.g. 8573837" className={inputCls} />
-                </Field>
                 <Field label="Color name" required>
                   <input value={form.colorName} onChange={set('colorName')} placeholder="Enter color name" className={inputCls} />
                 </Field>

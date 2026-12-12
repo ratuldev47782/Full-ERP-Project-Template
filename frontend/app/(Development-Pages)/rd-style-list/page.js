@@ -129,7 +129,7 @@ function RdStyleList({ user }) {
     try {
       const res = await fetch(`${API}/styles`, { headers: authHeaders(u) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not load styles.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not load styles.');
       setStyles(data.styles || []);
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
@@ -285,7 +285,7 @@ function RdStyleList({ user }) {
         body,
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not save the style.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not save the style.');
 
       setMessage({ type: 'ok', text: `Style ${data.style.styleNo} / ${data.style.modelCode} (${data.style.colorName}) ${editing ? 'updated' : 'saved'}.` });
       reset();
@@ -311,7 +311,7 @@ function RdStyleList({ user }) {
     try {
       const res = await fetch(`${API}/styles/${s.id}`, { method: 'DELETE', headers: authHeaders(user) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not delete the style.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not delete the style.');
       setMessage({ type: 'ok', text: `Style ${s.styleNo} / ${s.modelCode} (${s.season}) deleted.` });
       load(user);
     } catch (err) {
@@ -405,6 +405,58 @@ function RdStyleList({ user }) {
                 </div>
               ) : null}
 
+              {/* Style no / model first: they are the key of a style */}
+              <div className="grid gap-3 md:grid-cols-2">
+                <Field label="Development style no" required hint="Type at least 2 characters to check whether the style already exists.">
+                  <div className="relative">
+                    <input value={form.styleNo} onChange={set('styleNo')} disabled={lockKey} placeholder="Enter development style no, e.g. 312531" className={`${inputCls} pr-9`} />
+                    <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
+                  </div>
+                </Field>
+                <Field label="Model / color code" required hint="Style no + model code + season must be unique.">
+                  <input value={form.modelCode} onChange={set('modelCode')} disabled={lockKey} placeholder="Enter model code, e.g. 8573837" className={inputCls} />
+                </Field>
+              </div>
+
+              {/* Season */}
+              <div className="grid gap-3 md:grid-cols-3">
+                <Field label="Season type" required>
+                  <select value={form.seasonType} onChange={set('seasonType')} disabled={lockKey} className={inputCls}>
+                    <option value="">Select season</option>
+                    {SEASON_TYPES.map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Year" required>
+                  <select value={form.year} onChange={set('year')} disabled={lockKey} className={inputCls}>
+                    <option value="">Select year</option>
+                    {YEARS.map((y) => (
+                      <option key={y}>{y}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Season" required hint="Combined from season type and year.">
+                  <div className="relative">
+                    <input value={season} readOnly placeholder="Select season & year" className={`${inputCls} bg-zinc-50 pr-14 font-medium text-teal-800`} />
+                    <span className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md border border-zinc-300 bg-white px-1.5 py-0.5 text-[11px] text-zinc-500">
+                      Auto
+                    </span>
+                  </div>
+                </Field>
+              </div>
+
+              {/* Style status */}
+              <div className="flex items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700">
+                {styleState.status === 'checking' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-500 motion-reduce:animate-none" aria-hidden="true" />
+                ) : (
+                  <span className={`inline-block h-2.5 w-2.5 rounded-full ${statusDot}`} />
+                )}
+                <span className="font-medium text-zinc-900">Style status:</span>
+                <span>{statusText}</span>
+              </div>
+
               {/* Image */}
               <div className="flex items-center gap-3">
                 <div className="relative shrink-0">
@@ -454,34 +506,6 @@ function RdStyleList({ user }) {
                 </Field>
               </div>
 
-              {/* Season */}
-              <div className="grid gap-3 md:grid-cols-3">
-                <Field label="Season type" required>
-                  <select value={form.seasonType} onChange={set('seasonType')} disabled={lockKey} className={inputCls}>
-                    <option value="">Select season</option>
-                    {SEASON_TYPES.map((s) => (
-                      <option key={s}>{s}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Year" required>
-                  <select value={form.year} onChange={set('year')} disabled={lockKey} className={inputCls}>
-                    <option value="">Select year</option>
-                    {YEARS.map((y) => (
-                      <option key={y}>{y}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Season" required hint="Combined from season type and year.">
-                  <div className="relative">
-                    <input value={season} readOnly placeholder="Select season & year" className={`${inputCls} bg-zinc-50 pr-14 font-medium text-teal-800`} />
-                    <span className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md border border-zinc-300 bg-white px-1.5 py-0.5 text-[11px] text-zinc-500">
-                      Auto
-                    </span>
-                  </div>
-                </Field>
-              </div>
-
               {/* Developers */}
               <div className="grid gap-3 md:grid-cols-3">
                 <Field label="Buyer developer name" required>
@@ -507,35 +531,13 @@ function RdStyleList({ user }) {
                 </Field>
               </div>
 
-              {/* Style no / description */}
+              {/* Description */}
+              <Field label="Style / product description">
+                <textarea value={form.description} onChange={set('description')} rows={2} placeholder="Type style description" className={`${inputCls} resize-y`} />
+              </Field>
+
+              {/* Color / type */}
               <div className="grid gap-3 md:grid-cols-2">
-                <Field label="Development style no" required hint="Type at least 2 characters to check whether the style already exists.">
-                  <div className="relative">
-                    <input value={form.styleNo} onChange={set('styleNo')} disabled={lockKey} placeholder="Enter development style no, e.g. 312531" className={`${inputCls} pr-9`} />
-                    <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
-                  </div>
-                </Field>
-                <Field label="Style / product description">
-                  <textarea value={form.description} onChange={set('description')} rows={2} placeholder="Type style description" className={`${inputCls} resize-y`} />
-                </Field>
-              </div>
-
-              {/* Style status */}
-              <div className="flex items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700">
-                {styleState.status === 'checking' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-500 motion-reduce:animate-none" aria-hidden="true" />
-                ) : (
-                  <span className={`inline-block h-2.5 w-2.5 rounded-full ${statusDot}`} />
-                )}
-                <span className="font-medium text-zinc-900">Style status:</span>
-                <span>{statusText}</span>
-              </div>
-
-              {/* Model / color / type */}
-              <div className="grid gap-3 md:grid-cols-3">
-                <Field label="Model / color code" required hint="Style no + model code + season must be unique.">
-                  <input value={form.modelCode} onChange={set('modelCode')} disabled={lockKey} placeholder="Enter model code, e.g. 8573837" className={inputCls} />
-                </Field>
                 <Field label="Color name" required>
                   <input value={form.colorName} onChange={set('colorName')} placeholder="Enter color name, e.g. DKT-A01A-RED" className={inputCls} />
                 </Field>

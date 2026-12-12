@@ -57,6 +57,10 @@ router.delete('/po/:id', authMiddleware, poController.deletePo);
 // ---- Sales: Style List (any signed-in user) ----
 // '/sales/styles/...' must stay above any future '/sales/styles/:id' GET route.
 router.get('/sales/styles', authMiddleware, salesStyleController.listSalesStyles);
+// Common info of an R&D style, to fill the Sales form from style no + model + season.
+router.get('/sales/styles/rd-lookup', authMiddleware, salesStyleController.lookupRdStyle);
+// Same style no + model + season may not be registered twice here.
+router.get('/sales/styles/check', authMiddleware, salesStyleController.checkSalesStyle);
 router.post('/sales/styles', authMiddleware, salesStyleController.uploadStyleImage, salesStyleController.createStyle);
 router.patch('/sales/styles/:id', authMiddleware, salesStyleController.uploadStyleImage, salesStyleController.updateStyle);
 router.delete('/sales/styles/:id', authMiddleware, salesStyleController.deleteStyle);

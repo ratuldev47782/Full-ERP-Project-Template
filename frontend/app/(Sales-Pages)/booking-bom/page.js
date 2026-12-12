@@ -358,7 +358,7 @@ function BookingBom({ user }) {
       try {
         const res = await fetch(`${API}/sales/booking`, { headers: authHeaders(user) });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.message || 'Could not load styles.');
+        if (!res.ok) throw new Error(data.error || data.message || 'Could not load styles.');
         setStyles(data.styles || []);
       } catch (err) {
         setMessage({ type: 'error', text: err.message });
@@ -562,7 +562,7 @@ function BookingBom({ user }) {
         body: JSON.stringify({ rows: sorted }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not save the BOM.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not save the BOM.');
       replaceBom(data.bom);
       setMessage({ type: 'ok', text: `${data.bom.bomNo} saved: ${data.bom.rows.length} material rows, total ${fmtMoney(data.bom.totalPrice)}.` });
     } catch (err) {
@@ -581,7 +581,7 @@ function BookingBom({ user }) {
     try {
       const res = await fetch(`${API}/sales/boms/${bom.bomId}/cad`, { method: 'PATCH', headers: authHeaders(user) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not send the BOM to CAD.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not send the BOM to CAD.');
       replaceBom(data.bom);
       setMessage({ type: 'ok', text: `${data.bom.bomNo} sent to CAD. It is now on the CAD page, and this BOM is locked for Sales.` });
     } catch (err) {
@@ -623,7 +623,7 @@ function BookingBom({ user }) {
         body: JSON.stringify({ styleId: style.id, qty }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not create the BOM.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not create the BOM.');
       setStyles((prev) => prev.map((s) => (s.id === style.id ? { ...s, boms: [...s.boms, data.bom] } : s)));
       setBomId(data.bom.bomId);
       loadRows(null);
@@ -647,7 +647,7 @@ function BookingBom({ user }) {
     try {
       const res = await fetch(`${API}/sales/boms/${bom.bomId}`, { method: 'DELETE', headers: authHeaders(user) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not delete the BOM.');
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not delete the BOM.');
       const left = style.boms.filter((b) => b.bomId !== bom.bomId);
       setStyles((prev) => prev.map((s) => (s.id === style.id ? { ...s, boms: left } : s)));
       setBomId(left[0]?.bomId || null);
