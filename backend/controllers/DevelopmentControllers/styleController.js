@@ -21,6 +21,7 @@ const multer = require('multer');
 const { Style, DevelopmentBom, PurchaseOrder } = require('../../models/model');
 const { HttpError, isAdmin } = require('../userControllers/userController');
 const { norm, keyOf, fmtList, usageOf } = require('./requirements');
+const { renameTackpackForStyle, removeTackpackFile } = require('./tackpackController');
 
 const UPLOAD_DIR = path.join(__dirname, '../../uploads');
 const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/gif': '.gif', 'image/webp': '.webp' };
@@ -197,6 +198,8 @@ async function updateStyle(req, res, next) {
     style.set(fields); // registeredBy and createdAt stay as they were
     if (newImage) style.image = newImage;
     else if (removeImage) style.image = null;
+    // The file name follows Style-Model-Season.
+    if (style.tackpack) await renameTackpackForStyle(style);
 
     await style.save();
     if (oldImage && oldImage !== style.image) removeFile(oldImage);
@@ -234,8 +237,10 @@ async function deleteStyle(req, res, next) {
     }
 
     const image = style.image;
+    const tackpack = style.tackpack?.path || null;
     await style.deleteOne();
     removeFile(image);
+    removeTackpackFile(tackpack);
 
     res.json({ ok: true });
   } catch (error) {

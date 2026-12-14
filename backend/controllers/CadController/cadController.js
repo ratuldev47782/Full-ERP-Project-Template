@@ -16,9 +16,9 @@
  * No role check: every signed-in user can work with these records.
  */
 
-const { SalesStyle } = require('../../models/model');
+const { SalesStyle, Style } = require('../../models/model');
 const { HttpError } = require('../userControllers/userController');
-const { round3, orderedByRow } = require('../DevelopmentControllers/requirements');
+const { round3, orderedByRow, norm } = require('../DevelopmentControllers/requirements');
 
 const toBom = (style, b, ordered = new Map()) => {
   const qty = Number(b.qty) || 0;
@@ -155,4 +155,56 @@ async function proceedToSales(req, res, next) {
   }
 }
 
-module.exports = { listCadBoms, saveConsumption, proceedToSales };
+/** Escapes a user search value for a case-insensitive partial match. */
+const like = (value) => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+
+/**
+ * GET /api/cad/tackpacks?styleNo=&modelCode=&season=
+ * The R&D styles that were sent to CAD. Each one carries its Tackpack file
+ * information, embedded in the same R&D style document (no copy, no duplicate).
+ */
+async function listCadTackpacks(req, res, next) {
+  try {
+    const filter = { 'cad.status': 'Sent' };
+    const styleNo = String(req.query.styleNo || '').trim();
+    const modelCode = String(req.query.modelCode || '').trim();
+    const season = String(req.query.season || '').trim();
+    if (styleNo) filter.styleNo = like(norm(styleNo));
+    if (modelCode) filter.modelCode = like(norm(modelCode));
+    if (season) filter.season = like(norm(season));
+
+    const styles = await Style.find(filter).sort({ 'cad.sentAt': -1 }).lean();
+    const tackpacks = styles.map((s) => ({
+      styleId: String(s._id),
+      styleNo: s.styleNo,
+      modelCode: s.modelCode,
+      productDescription: s.description || '',
+      customer: s.customer,
+      brandName: s.brandName,
+      season: s.season,
+      colorName: s.colorName,
+      productType: s.productType,
+      orderQty: s.orderQty,
+      image: s.image || null,
+      tackpack: s.tackpack
+        ? {
+            fileName: s.tackpack.fileName,
+            path: s.tackpack.path,
+            size: s.tackpack.size,
+            uploadedAt: s.tackpack.uploadedAt,
+            uploadedBy: s.tackpack.uploadedBy || '',
+          }
+        : null,
+      uploadStatus: s.tackpack ? 'Uploaded' : 'Missing',
+      cadStatus: s.cad?.status || 'Sent',
+      sentAt: s.cad?.sentAt || null,
+      sentBy: s.cad?.sentBy?.username || '',
+    }));
+
+    res.json({ tackpacks });
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = { listCadBoms, saveConsumption, proceedToSales, listCadTackpacks };

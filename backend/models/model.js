@@ -88,6 +88,15 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * orderQty        sample order quantity
  * sizes           embedded array of { size, qty } (size breakdown)
  * image           public path of the uploaded image
+ * tackpack        embedded Tackpack file info, or null when none is uploaded:
+ *                 { fileName, path, size, mimeType, uploadedAt, uploadedBy }
+ *                 path points to frontend/public/Tackpack/<file name> and is
+ *                 served by the API at /Tackpack/<file name>.
+ * cad             embedded Send to CAD status, or null when never sent:
+ *                 { status: 'Sent', sentAt, sentBy: { userId, username } }
+ *                 The CAD module reads all style and Tackpack information from
+ *                 this document, so no CAD copy is created and a second send
+ *                 updates the same record instead of making a duplicate.
  * createdAt       creation timestamp
  *
  * Mongo collection name: 'r&d-Styles' (model name: Style).
@@ -225,6 +234,27 @@ const registeredBySchema = new Schema(
   { _id: false }
 );
 
+const tackpackSchema = new Schema(
+  {
+    fileName: { type: String, required: true, trim: true, maxlength: 255 },
+    path: { type: String, required: true, trim: true, maxlength: 500 }, // /Tackpack/<file name>
+    size: { type: Number, required: true, min: 0 },
+    mimeType: { type: String, trim: true, default: '', maxlength: 150 },
+    uploadedAt: { type: Date, required: true },
+    uploadedBy: { type: String, trim: true, default: '', maxlength: 60 },
+  },
+  { _id: false }
+);
+
+const cadSyncSchema = new Schema(
+  {
+    status: { type: String, enum: ['Sent', 'Failed'], default: 'Sent' },
+    sentAt: { type: Date, required: true },
+    sentBy: { type: registeredBySchema, required: true },
+  },
+  { _id: false }
+);
+
 const styleSchema = new Schema(
   {
     customer: { type: String, required: true, trim: true, maxlength: 80 },
@@ -249,6 +279,8 @@ const styleSchema = new Schema(
       validate: { validator: (v) => Array.isArray(v) && v.length > 0, message: 'Add at least one size with a quantity.' },
     },
     image: { type: String, default: null },
+    tackpack: { type: tackpackSchema, default: null },
+    cad: { type: cadSyncSchema, default: null },
   },
   {
     timestamps: { createdAt: 'createdAt', updatedAt: false },
@@ -453,6 +485,8 @@ module.exports = {
   workSchema,
   styleSchema,
   sizeSchema,
+  tackpackSchema,
+  cadSyncSchema,
   bomRowSchema,
   developmentBomSchema,
   purchaseOrderSchema,

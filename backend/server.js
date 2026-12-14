@@ -12,6 +12,7 @@ const path = require('path');
 // Load backend/.env regardless of which folder the process was started from.
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
+const fs = require('fs');
 const express = require('express');
 const cors = require('cors');
 
@@ -30,6 +31,20 @@ app.use(express.json());
 
 // Uploaded profile pictures (public URLs like /uploads/<uuid>.jpg)
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+
+// Tackpack files live in frontend/public/Tackpack and are served like /Tackpack/HKD123-M01-SS2026.pdf.
+// The folder is created at start, so the files also survive on the production server.
+const TACKPACK_DIR = path.join(__dirname, '../frontend/public/Tackpack');
+fs.mkdirSync(TACKPACK_DIR, { recursive: true });
+app.use(
+  '/Tackpack',
+  express.static(TACKPACK_DIR, {
+    // A click downloads the file with its original name.
+    setHeaders: (res, filePath) => {
+      res.setHeader('Content-Disposition', `attachment; filename="${path.basename(filePath)}"`);
+    },
+  })
+);
 
 // All API routes live in routes/route.js
 app.use('/api', routes);

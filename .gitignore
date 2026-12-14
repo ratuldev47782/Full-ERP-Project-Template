@@ -16,6 +16,13 @@ coverage/
 backend/uploads/*
 !backend/uploads/.gitkeep
 
+# Tackpack files (large, up to 3GB; keep the folder itself)
+frontend/public/Tackpack/*
+!frontend/public/Tackpack/.gitkeep
+
+# Chunks of running Tackpack uploads
+backend/tmp/
+
 # Logs
 *.log
 logs/

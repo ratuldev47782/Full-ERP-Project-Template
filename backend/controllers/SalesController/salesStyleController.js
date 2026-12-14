@@ -185,6 +185,50 @@ async function lookupRdStyle(req, res, next) {
   }
 }
 
+/** Escapes a user search value for a case-insensitive partial match. */
+const like = (value) => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+
+/**
+ * GET /api/sales/styles/rd-styles?styleNo=&modelCode=&season=
+ * The styles of the R&D Style List, so the user picks one instead of typing a
+ * new style. Searches by style no, model and season (partial, case-insensitive).
+ */
+async function searchRdStyles(req, res, next) {
+  try {
+    const styleNo = String(req.query.styleNo || '').trim();
+    const modelCode = String(req.query.modelCode || '').trim();
+    const season = String(req.query.season || '').trim();
+
+    const filter = {};
+    if (styleNo) filter.styleNo = like(norm(styleNo));
+    if (modelCode) filter.modelCode = like(norm(modelCode));
+    if (season) filter.season = like(norm(season));
+
+    const styles = await Style.find(filter).sort({ createdAt: -1 }).limit(100).lean();
+    res.json({
+      styles: styles.map((s) => ({
+        id: String(s._id),
+        styleNo: s.styleNo,
+        modelCode: s.modelCode,
+        season: s.season,
+        seasonType: s.seasonType,
+        year: s.year,
+        customer: s.customer,
+        brandName: s.brandName,
+        description: s.description || '',
+        colorName: s.colorName,
+        productType: s.productType,
+        orderQty: s.orderQty,
+        orderDate: s.orderDate,
+        image: s.image || null,
+        tackpack: s.tackpack ? { fileName: s.tackpack.fileName, size: s.tackpack.size } : null,
+      })),
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 /**
  * GET /api/sales/styles/check?styleNo=&modelCode=&season=&excludeId=
  * count     = how many Sales records already use this style no
@@ -238,8 +282,20 @@ async function createStyle(req, res, next) {
   try {
     const { fields, rdStyleId } = readFields(req);
 
+    // A Sales style can only come from the R&D Style List. The server checks it again.
+    const rdStyle = await Style.findOne({
+      styleNo: norm(fields.styleNo),
+      modelCode: norm(fields.modelCode),
+      season: norm(fields.season),
+    })
+      .select('_id')
+      .lean();
+    if (!rdStyle) {
+      throw new HttpError(400, 'This style is not in the R&D Style List. Select an R&D style first.');
+    }
+
     // No upload: take the image of the R&D style the form was filled from.
-    if (!uploaded) newImage = await copyRdImage(rdStyleId);
+    if (!uploaded) newImage = await copyRdImage(rdStyleId || String(rdStyle._id));
 
     const style = await SalesStyle.create({
       ...fields,
@@ -314,4 +370,13 @@ async function deleteStyle(req, res, next) {
   }
 }
 
-module.exports = { uploadStyleImage, listSalesStyles, lookupRdStyle, checkSalesStyle, createStyle, updateStyle, deleteStyle };
+module.exports = {
+  uploadStyleImage,
+  listSalesStyles,
+  lookupRdStyle,
+  searchRdStyles,
+  checkSalesStyle,
+  createStyle,
+  updateStyle,
+  deleteStyle,
+};

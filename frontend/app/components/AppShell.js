@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { ClipboardList, FlaskConical, Home, Loader2, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Ruler, Tag, Users, X ,ArrowDownUp} from 'lucide-react';
+import { ClipboardList, Download, FlaskConical, Home, Loader2, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Ruler, Tag, Users, X ,ArrowDownUp} from 'lucide-react';
 
 /* The font is applied once in app/layout.js, so it is not repeated here. */
 
@@ -34,8 +34,11 @@ const SALES_LINKS = [
   { href: '/booking-bom', label: 'Booking / BOM', icon: ClipboardList },
 ];
 
-// CAD page: the BOMs that Sales sent with "CAD Proceed".
-const CAD_LINKS = [{ href: '/cad-bom', label: 'CAD BOM', icon: Ruler }];
+// CAD pages: the BOMs that Sales sent with "CAD Proceed", and the Tackpacks that R&D sent.
+const CAD_LINKS = [
+  { href: '/cad-bom', label: 'CAD BOM', icon: Ruler },
+  { href: '/cad-tackpack', label: 'CAD Tackpack', icon: Download },
+];
 
 // Pinned to the bottom of the sidebar and hidden for everyone whose role is not Admin.
 const ADMIN_LINKS = [{ href: '/users', label: 'Manage users', icon: Users }];

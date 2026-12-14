@@ -102,10 +102,16 @@ function SalesStyleList({ user }) {
   const [preview, setPreview] = useState(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
-  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState({ styleNo: '', modelCode: '', season: '' }); // list search
   const [rdLookup, setRdLookup] = useState({ status: 'idle', matches: [] }); // R&D style lookup
   const [rdMatch, setRdMatch] = useState(null); // R&D style the info came from
   const [rdImage, setRdImage] = useState(null); // R&D image, used when the user uploads none
+  const [rdStyleId, setRdStyleId] = useState(''); // R&D style this new Sales style comes from
+  // R&D Style picker: a new Sales style can only come from the R&D Style List.
+  const [picker, setPicker] = useState(false);
+  const [pickFilters, setPickFilters] = useState({ styleNo: '', modelCode: '', season: '' });
+  const [pickRows, setPickRows] = useState([]);
+  const [pickLoading, setPickLoading] = useState(false);
   const [dupState, setDupState] = useState({ status: 'idle', count: 0, duplicate: false });
   const filledRef = useRef(''); // style no + model + season already filled, so typing elsewhere keeps the edits
 
@@ -256,14 +262,61 @@ function SalesStyleList({ user }) {
     setRdLookup({ status: 'idle', matches: [] });
     setRdMatch(null);
     setRdImage(null);
+    setRdStyleId('');
     setDupState({ status: 'idle', count: 0, duplicate: false });
     filledRef.current = '';
   };
 
-  const openNew = () => {
+  /* ---------- R&D style picker (no new style can be typed here) ---------- */
+  const openPicker = () => {
+    setPickFilters({ styleNo: '', modelCode: '', season: '' });
+    setMessage(null);
+    setPicker(true);
+  };
+
+  useEffect(() => {
+    if (!picker) return undefined;
+    setPickLoading(true);
+    const t = setTimeout(async () => {
+      try {
+        const qs = new URLSearchParams();
+        Object.entries(pickFilters).forEach(([key, value]) => {
+          if (String(value).trim()) qs.set(key, String(value).trim());
+        });
+        const res = await fetch(`${API}/sales/styles/rd-styles?${qs}`, { headers: authHeaders(user) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || data.message || 'Could not load the R&D Style List.');
+        setPickRows(data.styles || []);
+      } catch (err) {
+        setPickRows([]);
+        setMessage({ type: 'error', text: err.message });
+      } finally {
+        setPickLoading(false);
+      }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [picker, pickFilters, user]);
+
+  const pickStyle = (rd) => {
     reset();
     setEditing(null);
-    setMessage(null);
+    setRdStyleId(rd.id);
+    setRdMatch(rd);
+    setRdImage(rd.image || null);
+    filledRef.current = `${norm(rd.styleNo)}|${norm(rd.modelCode)}|${norm(rd.season)}`;
+    setForm({
+      ...emptyForm(),
+      customer: rd.customer || '',
+      brandName: rd.brandName || '',
+      seasonType: rd.seasonType || '',
+      year: rd.year || '',
+      styleNo: rd.styleNo || '',
+      description: rd.description || '',
+      modelCode: rd.modelCode || '',
+      colorName: rd.colorName || '',
+      productType: rd.productType || '',
+    });
+    setPicker(false);
     setShowForm(true);
   };
 
@@ -335,7 +388,7 @@ function SalesStyleList({ user }) {
         season,
         sizes: form.sizes.filter((s) => s.size.trim() && Number(s.qty) > 0).map((s) => ({ size: s.size.trim(), qty: Number(s.qty) })),
         // New style without an upload: the server copies the R&D image.
-        rdStyleId: !editing && !image && rdImage && rdMatch ? rdMatch.id : '',
+        rdStyleId: !editing ? rdStyleId : '',
         removeImage: Boolean(editing?.image && !existingImage && !image),
       };
       body.append('data', JSON.stringify(payload));
@@ -386,10 +439,12 @@ function SalesStyleList({ user }) {
     }
   };
 
-  const q = query.trim().toLowerCase();
+  const hasFilter = Object.values(filters).some((v) => String(v).trim());
   const filtered = styles.filter((s) =>
-    [s.styleNo, s.modelCode, s.customer, s.brandName, s.season, s.colorName, s.productType, s.description]
-      .some((v) => (v || '').toLowerCase().includes(q))
+    Object.entries(filters).every(([key, value]) => {
+      const needle = String(value).trim().toLowerCase();
+      return !needle || String(s[key] || '').toLowerCase().includes(needle);
+    })
   );
 
   return (
@@ -402,10 +457,10 @@ function SalesStyleList({ user }) {
             {loading ? 'Loading…' : `${styles.length} style${styles.length === 1 ? '' : 's'}`}
           </p>
         </div>
-        <button type="button" onClick={openNew} className={btnPrimary}>
+        <button type="button" onClick={openPicker} className={btnPrimary}>
           <span className="inline-flex items-center gap-2">
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            New style
+            <Search className="h-4 w-4" aria-hidden="true" />
+            Select R&amp;D style
           </span>
         </button>
       </div>
@@ -418,6 +473,126 @@ function SalesStyleList({ user }) {
           }`}
         >
           {message.text}
+        </div>
+      ) : null}
+
+      {/* R&D style picker: a new Sales style can only come from the R&D Style List */}
+      {picker ? (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-zinc-900/40 p-3 md:items-center md:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="rd-picker-title"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPicker(false);
+          }}
+        >
+          <div className="flex max-h-[92vh] w-full max-w-5xl flex-col rounded-md border border-zinc-300 bg-white">
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-zinc-200 px-4 py-2.5">
+              <div>
+                <h3 id="rd-picker-title" className="text-sm font-semibold text-zinc-900">
+                  Select a style from the R&amp;D Style List
+                </h3>
+                <p className="mt-0.5 text-xs text-zinc-500">
+                  Only styles already registered in the R&amp;D Style List can be added here. The same style and model can be registered again in another season.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPicker(false)}
+                aria-label="Close"
+                className={`rounded-md p-1.5 text-zinc-500 hover:bg-zinc-50 ${focus}`}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-end gap-3 border-b border-zinc-200 px-4 py-2.5">
+              <div className="w-full sm:w-40">
+                <label className={labelCls}>Style no</label>
+                <input
+                  value={pickFilters.styleNo}
+                  onChange={(e) => setPickFilters((f) => ({ ...f, styleNo: e.target.value }))}
+                  placeholder="e.g. HKD123"
+                  className={inputCls}
+                />
+              </div>
+              <div className="w-full sm:w-40">
+                <label className={labelCls}>Model</label>
+                <input
+                  value={pickFilters.modelCode}
+                  onChange={(e) => setPickFilters((f) => ({ ...f, modelCode: e.target.value }))}
+                  placeholder="e.g. M01"
+                  className={inputCls}
+                />
+              </div>
+              <div className="w-full sm:w-40">
+                <label className={labelCls}>Season</label>
+                <input
+                  value={pickFilters.season}
+                  onChange={(e) => setPickFilters((f) => ({ ...f, season: e.target.value }))}
+                  placeholder="e.g. SS 2026"
+                  className={inputCls}
+                />
+              </div>
+              {pickLoading ? (
+                <span className="inline-flex items-center gap-1.5 pb-2 text-xs text-zinc-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Searching…
+                </span>
+              ) : null}
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table className="w-full min-w-[950px] text-left text-[13px]">
+                <thead className={thead}>
+                  <tr>
+                    <th className={th}>Style no</th>
+                    <th className={th}>Model</th>
+                    <th className={th}>Season</th>
+                    <th className={th}>Customer</th>
+                    <th className={th}>Color</th>
+                    <th className={th}>Product type</th>
+                    <th className={th}>Description</th>
+                    <th className={th}>Tackpack</th>
+                    <th className={th}>Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200 text-zinc-800">
+                  {pickLoading && pickRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-10 text-center text-sm text-zinc-500">
+                        Loading R&amp;D styles…
+                      </td>
+                    </tr>
+                  ) : pickRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-10 text-center text-sm text-zinc-500">
+                        No R&amp;D style matches. Register the style in the R&amp;D Style List first.
+                      </td>
+                    </tr>
+                  ) : (
+                    pickRows.map((r) => (
+                      <tr key={r.id} className="hover:bg-zinc-50">
+                        <td className={`${td} font-semibold text-zinc-900`}>{r.styleNo}</td>
+                        <td className={`${td} font-semibold`}>{r.modelCode}</td>
+                        <td className={td}>{r.season}</td>
+                        <td className={td}>{r.customer}</td>
+                        <td className={td}>{r.colorName}</td>
+                        <td className={td}>{r.productType}</td>
+                        <td className={`${td} max-w-[240px] whitespace-normal text-zinc-600`}>{r.description || '—'}</td>
+                        <td className={td}>{r.tackpack ? r.tackpack.fileName : '—'}</td>
+                        <td className={td}>
+                          <button type="button" onClick={() => pickStyle(r)} className={btnSmall}>
+                            Select
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       ) : null}
 
@@ -436,7 +611,7 @@ function SalesStyleList({ user }) {
             <div className="flex shrink-0 items-start justify-between gap-3 border-b border-zinc-200 px-4 py-2.5">
               <div>
                 <h3 id="sales-style-title" className="text-sm font-semibold text-zinc-900">
-                  {editing ? `Edit style ${editing.styleNo} / ${editing.modelCode} (${editing.colorName})` : 'New style'}
+                  {editing ? `Edit style ${editing.styleNo} / ${editing.modelCode} (${editing.colorName})` : 'New style from the R&D Style List'}
                 </h3>
                 <p className="mt-0.5 text-xs text-zinc-500">
                   Fields marked * are required.
@@ -468,18 +643,18 @@ function SalesStyleList({ user }) {
 
               {/* Style no / model first: they fill the common info from the R&D Style List */}
               <div className="grid gap-3 md:grid-cols-2">
-                <Field label="Style no" required>
-                  <input value={form.styleNo} onChange={set('styleNo')} disabled={lockKey} placeholder="Enter style no, e.g. 123" className={inputCls} />
+                <Field label="Style no" required hint="Comes from the R&D Style List and cannot be changed.">
+                  <input value={form.styleNo} onChange={set('styleNo')} disabled={lockKey || !editing} placeholder="Select an R&D style" className={inputCls} />
                 </Field>
                 <Field label="Model" required hint="Style no + model + season must be unique.">
-                  <input value={form.modelCode} onChange={set('modelCode')} disabled={lockKey} placeholder="Enter model, e.g. 8573837" className={inputCls} />
+                  <input value={form.modelCode} onChange={set('modelCode')} disabled={lockKey || !editing} placeholder="Select an R&D style" className={inputCls} />
                 </Field>
               </div>
 
               {/* Season */}
               <div className="grid gap-3 md:grid-cols-3">
                 <Field label="Season type" required>
-                  <select value={form.seasonType} onChange={set('seasonType')} disabled={lockKey} className={inputCls}>
+                  <select value={form.seasonType} onChange={set('seasonType')} disabled={lockKey || !editing} className={inputCls}>
                     <option value="">Select season</option>
                     {SEASON_TYPES.map((s) => (
                       <option key={s}>{s}</option>
@@ -487,7 +662,7 @@ function SalesStyleList({ user }) {
                   </select>
                 </Field>
                 <Field label="Year" required>
-                  <select value={form.year} onChange={set('year')} disabled={lockKey} className={inputCls}>
+                  <select value={form.year} onChange={set('year')} disabled={lockKey || !editing} className={inputCls}>
                     <option value="">Select year</option>
                     {YEARS.map((y) => (
                       <option key={y}>{y}</option>
@@ -712,9 +887,27 @@ function SalesStyleList({ user }) {
       <section className="rounded-md border border-zinc-300 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3">
           <h3 className="text-sm font-semibold text-zinc-900">Registered styles</h3>
-          <div className="relative w-full sm:w-72">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search style, model, customer, season" className={`${inputCls} pl-9`} />
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="w-full sm:w-36">
+              <label className="mb-0.5 block text-[11px] font-medium text-zinc-600">Style no</label>
+              <input value={filters.styleNo} onChange={(e) => setFilters((f) => ({ ...f, styleNo: e.target.value }))} placeholder="Search" className={inputCls} />
+            </div>
+            <div className="w-full sm:w-36">
+              <label className="mb-0.5 block text-[11px] font-medium text-zinc-600">Model</label>
+              <input value={filters.modelCode} onChange={(e) => setFilters((f) => ({ ...f, modelCode: e.target.value }))} placeholder="Search" className={inputCls} />
+            </div>
+            <div className="w-full sm:w-36">
+              <label className="mb-0.5 block text-[11px] font-medium text-zinc-600">Season</label>
+              <input value={filters.season} onChange={(e) => setFilters((f) => ({ ...f, season: e.target.value }))} placeholder="Search" className={inputCls} />
+            </div>
+            <button
+              type="button"
+              onClick={() => setFilters({ styleNo: '', modelCode: '', season: '' })}
+              disabled={!hasFilter}
+              className={btnSmall}
+            >
+              Clear
+            </button>
           </div>
         </div>
 
@@ -754,7 +947,7 @@ function SalesStyleList({ user }) {
               ) : filtered.length === 0 ? (
                 <tr>
                   <td colSpan={20} className="px-4 py-12 text-center text-sm text-zinc-500">
-                    {styles.length === 0 ? 'No styles yet. Select New style to register the first one.' : 'No styles match your search.'}
+                    {styles.length === 0 ? 'No styles yet. Select an R&D style to register the first one.' : 'No styles match your search.'}
                   </td>
                 </tr>
               ) : (

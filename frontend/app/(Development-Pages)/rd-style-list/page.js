@@ -2,10 +2,11 @@
 
 'use client';
 
-import { ImagePlus, Loader2, Lock, Minus, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { FileDown, ImagePlus, Loader2, Lock, Minus, Pencil, Plus, Search, Send, Trash2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AppShell, { API_URL, isAdminUser } from '../../components/AppShell';
+import TackpackUpload, { fmtSize } from '../../components/TackpackUpload';
 
 /* ---------- theme constants (Flat Teal & Zinc) ---------- */
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700/40';
@@ -104,6 +105,8 @@ function RdStyleList({ user }) {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null); // { type: 'ok' | 'error', text }
   const [query, setQuery] = useState('');
+  const [tackpackFor, setTackpackFor] = useState(null); // style whose Tackpack is being uploaded
+  const [sendingId, setSendingId] = useState(null); // style that is being sent to CAD
   const fileRef = useRef(null);
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -317,6 +320,44 @@ function RdStyleList({ user }) {
     } catch (err) {
       window.alert(err.message); // the server re-checks: show its reason too
       setMessage({ type: 'error', text: err.message });
+    }
+  };
+
+  /* ---------- tackpack ---------- */
+  const updateTackpack = (styleId, tackpack) =>
+    setStyles((prev) => prev.map((s) => (s.id === styleId ? { ...s, tackpack } : s)));
+
+  const removeTackpack = async (s) => {
+    if (!window.confirm(`Remove the Tackpack of style ${s.styleNo} / ${s.modelCode} (${s.season})?\n\nThe file is deleted.`)) return;
+    setMessage(null);
+    try {
+      const res = await fetch(`${API}/styles/${s.id}/tackpack`, { method: 'DELETE', headers: authHeaders(user) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not remove the Tackpack.');
+      updateTackpack(s.id, null);
+      setMessage({ type: 'ok', text: `Tackpack removed from style ${s.styleNo} / ${s.modelCode} (${s.season}).` });
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    }
+  };
+
+  /* ---------- send to CAD ---------- */
+  const sendToCad = async (s) => {
+    setSendingId(s.id);
+    setMessage(null);
+    try {
+      const res = await fetch(`${API}/styles/${s.id}/send-to-cad`, { method: 'POST', headers: authHeaders(user) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not send the style to CAD.');
+      setStyles((prev) => prev.map((x) => (x.id === s.id ? { ...x, cad: data.cad } : x)));
+      setMessage({
+        type: 'ok',
+        text: `Style ${s.styleNo} / ${s.modelCode} (${s.season}) sent to CAD${s.tackpack ? ' with its Tackpack' : ' without a Tackpack'}.`,
+      });
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    } finally {
+      setSendingId(null);
     }
   };
 
@@ -685,19 +726,21 @@ function RdStyleList({ user }) {
                 <th className={th}>Submission</th>
                 <th className={th}>Registered by</th>
                 <th className={th}>Created</th>
+                <th className={th}>Tackpack</th>
+                <th className={th}>Send to CAD</th>
                 <th className={th}>Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
               {loading ? (
                 <tr>
-                  <td colSpan={19} className="px-4 py-12 text-center text-sm text-zinc-500">
+                  <td colSpan={21} className="px-4 py-12 text-center text-sm text-zinc-500">
                     Loading styles…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={19} className="px-4 py-12 text-center text-sm text-zinc-500">
+                  <td colSpan={21} className="px-4 py-12 text-center text-sm text-zinc-500">
                     {styles.length === 0 ? 'No development styles yet. Select New style to add the first one.' : 'No styles match your search.'}
                   </td>
                 </tr>
@@ -742,6 +785,57 @@ function RdStyleList({ user }) {
                       <td className={`${td} whitespace-nowrap`}>{fmtDate(s.submissionDate)}</td>
                       <td className={td}>{s.registeredBy?.username || '—'}</td>
                       <td className={`${td} whitespace-nowrap`}>{fmtDate(s.createdAt)}</td>
+                      <td className={`${td} min-w-[220px]`}>
+                        {s.tackpack ? (
+                          <div className="space-y-1">
+                            <a
+                              href={`${API_URL}${s.tackpack.path}`}
+                              className="inline-flex items-center gap-1.5 font-medium text-teal-800 hover:underline"
+                            >
+                              <FileDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              {s.tackpack.fileName}
+                            </a>
+                            <p className="text-[11px] text-zinc-500">
+                              {fmtSize(s.tackpack.size)} · {fmtDate(s.tackpack.uploadedAt)}
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button type="button" onClick={() => setTackpackFor(s)} className={btnSmall}>
+                                Replace
+                              </button>
+                              <button type="button" onClick={() => removeTackpack(s)} className={btnSmallDanger}>
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button type="button" onClick={() => setTackpackFor(s)} className={btnSmall}>
+                            <span className="inline-flex items-center gap-1.5">
+                              <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Upload
+                            </span>
+                          </button>
+                        )}
+                      </td>
+                      <td className={`${td} min-w-[150px]`}>
+                        <p className={`text-xs ${s.cad?.status === 'Sent' ? 'font-medium text-teal-800' : 'text-zinc-500'}`}>
+                          {s.cad?.status === 'Sent' ? `Sent ${fmtDate(s.cad.sentAt)}` : 'Not sent'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => sendToCad(s)}
+                          disabled={sendingId === s.id}
+                          className={`${btnSmall} mt-1`}
+                          title={s.cad?.status === 'Sent' ? 'Sending again updates the same CAD record, no duplicate is made' : 'Send this style and its Tackpack to CAD'}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            {sendingId === s.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                            ) : (
+                              <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            {sendingId === s.id ? 'Sending…' : s.cad?.status === 'Sent' ? 'Send again' : 'Send to CAD'}
+                          </span>
+                        </button>
+                      </td>
                       <td className={td}>
                         <div className="flex min-w-[230px] flex-wrap gap-1.5">
                           {canEdit(s) ? (
@@ -786,6 +880,22 @@ function RdStyleList({ user }) {
           </table>
         </div>
       </section>
+
+      {tackpackFor ? (
+        <TackpackUpload
+          user={user}
+          style={tackpackFor}
+          onClose={() => setTackpackFor(null)}
+          onSaved={(tackpack) => {
+            updateTackpack(tackpackFor.id, tackpack);
+            setMessage({
+              type: 'ok',
+              text: `Tackpack ${tackpack.fileName} (${fmtSize(tackpack.size)}) saved for style ${tackpackFor.styleNo} / ${tackpackFor.modelCode} (${tackpackFor.season}).`,
+            });
+            setTackpackFor(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

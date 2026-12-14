@@ -10,6 +10,7 @@ const express = require('express');
 const userController = require('../controllers/userControllers/userController');
 const adminController = require('../controllers/userControllers/adminController');
 const styleController = require('../controllers/DevelopmentControllers/styleController');
+const tackpackController = require('../controllers/DevelopmentControllers/tackpackController');
 const bomController = require('../controllers/DevelopmentControllers/bomController');
 const poController = require('../controllers/DevelopmentControllers/poController');
 const salesStyleController = require('../controllers/SalesController/salesStyleController');
@@ -33,6 +34,19 @@ router.delete('/users/:id', adminMiddleware, adminController.deleteUser);
 router.get('/styles/check', authMiddleware, styleController.checkStyle);
 router.get('/styles', authMiddleware, styleController.listStyles);
 router.post('/styles', authMiddleware, styleController.uploadStyleImage, styleController.createStyle);
+// Tackpack: chunked upload (large files), replace, delete, and Send to CAD.
+router.post('/styles/:id/tackpack/init', authMiddleware, tackpackController.initUpload);
+// The raw bytes of one chunk arrive as application/octet-stream.
+router.put(
+  '/styles/:id/tackpack/chunk/:uploadId/:index',
+  authMiddleware,
+  express.raw({ type: () => true, limit: '25mb' }),
+  tackpackController.uploadChunk
+);
+router.post('/styles/:id/tackpack/complete', authMiddleware, tackpackController.completeUpload);
+router.delete('/styles/:id/tackpack', authMiddleware, tackpackController.deleteTackpack);
+// Send to CAD: sends the style information and the Tackpack information to CAD.
+router.post('/styles/:id/send-to-cad', authMiddleware, tackpackController.sendToCad);
 router.patch('/styles/:id', authMiddleware, styleController.uploadStyleImage, styleController.updateStyle);
 // Delete: only when the style has no PO and no BOM (creator or admin).
 router.delete('/styles/:id', authMiddleware, styleController.deleteStyle);
@@ -59,6 +73,8 @@ router.delete('/po/:id', authMiddleware, poController.deletePo);
 router.get('/sales/styles', authMiddleware, salesStyleController.listSalesStyles);
 // Common info of an R&D style, to fill the Sales form from style no + model + season.
 router.get('/sales/styles/rd-lookup', authMiddleware, salesStyleController.lookupRdStyle);
+// Pick a style from the R&D Style List (no new style can be typed here).
+router.get('/sales/styles/rd-styles', authMiddleware, salesStyleController.searchRdStyles);
 // Same style no + model + season may not be registered twice here.
 router.get('/sales/styles/check', authMiddleware, salesStyleController.checkSalesStyle);
 router.post('/sales/styles', authMiddleware, salesStyleController.uploadStyleImage, salesStyleController.createStyle);
@@ -75,6 +91,8 @@ router.delete('/sales/boms/:bomId', authMiddleware, bookingBomController.deleteB
 
 // ---- CAD: consumption entry and hand-over to Sales ----
 router.get('/cad/boms', authMiddleware, cadController.listCadBoms);
+// Tackpack List: the styles that R&D sent to CAD together with their Tackpacks.
+router.get('/cad/tackpacks', authMiddleware, cadController.listCadTackpacks);
 router.put('/cad/boms/:bomId', authMiddleware, cadController.saveConsumption);
 // Proceed to Sales: status 'CAD' -> 'Sales Review'.
 router.patch('/cad/boms/:bomId/proceed', authMiddleware, cadController.proceedToSales);
