@@ -128,7 +128,7 @@ function CadTackpackList({ user }) {
         </div>
 
         <div className="overflow-auto">
-          <table className="w-full min-w-[1250px] text-left text-[13px]">
+          <table className="w-full min-w-[1380px] text-left text-[13px]">
             <thead className={thead}>
               <tr>
                 <th className={th}>Style no</th>
@@ -139,6 +139,7 @@ function CadTackpackList({ user }) {
                 <th className={th}>Tackpack file name</th>
                 <th className={`${th} text-right`}>File size</th>
                 <th className={th}>Uploaded date</th>
+                <th className={th}>Uploaded by</th>
                 <th className={th}>Upload status</th>
                 <th className={th}>CAD status</th>
                 <th className={th}>Download</th>
@@ -147,13 +148,13 @@ function CadTackpackList({ user }) {
             <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
               {loading ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center text-sm text-zinc-500">
+                  <td colSpan={12} className="px-4 py-12 text-center text-sm text-zinc-500">
                     Loading Tackpacks…
                   </td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center text-sm text-zinc-500">
+                  <td colSpan={12} className="px-4 py-12 text-center text-sm text-zinc-500">
                     No Tackpack found. Send a style from the R&amp;D Style List with Send to CAD.
                   </td>
                 </tr>
@@ -170,6 +171,7 @@ function CadTackpackList({ user }) {
                     <td className={`${td} whitespace-nowrap`}>{r.tackpack?.fileName || '—'}</td>
                     <td className={`${td} whitespace-nowrap text-right`}>{r.tackpack ? fmtSize(r.tackpack.size) : '—'}</td>
                     <td className={`${td} whitespace-nowrap`}>{r.tackpack ? fmtDate(r.tackpack.uploadedAt) : '—'}</td>
+                    <td className={`${td} whitespace-nowrap`}>{r.tackpack?.uploadedBy || '—'}</td>
                     <td className={td}>
                       <span
                         className={`inline-block whitespace-nowrap rounded-md border px-1.5 py-0.5 text-xs font-medium ${
@@ -182,9 +184,20 @@ function CadTackpackList({ user }) {
                       </span>
                     </td>
                     <td className={td}>
-                      <span className="inline-block whitespace-nowrap rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-800">
-                        New R&D Style
-                      </span>
+                      {r.tackpackChanged ? (
+                        <>
+                          <span className="inline-block whitespace-nowrap rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-800">
+                            Tackpack changed
+                          </span>
+                          <p className="mt-1 text-[11px] text-zinc-500">
+                            New file after send{r.tackpack?.version > 1 ? ` · v${r.tackpack.version}` : ''}
+                          </p>
+                        </>
+                      ) : (
+                        <span className="inline-block whitespace-nowrap rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-800">
+                          New R&amp;D Style
+                        </span>
+                      )}
                     </td>
                     <td className={td}>
                       {r.tackpack ? (

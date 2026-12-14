@@ -193,8 +193,13 @@ async function listCadTackpacks(req, res, next) {
             size: s.tackpack.size,
             uploadedAt: s.tackpack.uploadedAt,
             uploadedBy: s.tackpack.uploadedBy || '',
+            version: s.tackpack.version || 1,
           }
         : null,
+      // A Tackpack uploaded after the Send to CAD is a change CAD must see.
+      tackpackChanged: Boolean(
+        s.tackpack && s.cad?.sentAt && new Date(s.tackpack.uploadedAt).getTime() > new Date(s.cad.sentAt).getTime()
+      ),
       uploadStatus: s.tackpack ? 'Uploaded' : 'Missing',
       cadStatus: s.cad?.status || 'Sent',
       sentAt: s.cad?.sentAt || null,

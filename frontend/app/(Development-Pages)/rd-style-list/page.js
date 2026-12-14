@@ -65,6 +65,16 @@ const emptyForm = () => ({
 
 const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
 
+// True when the Tackpack file is newer than the last Send to CAD, so CAD has an
+// older file. Sending again updates the same CAD record.
+const tackpackChanged = (s) =>
+  Boolean(
+    s.tackpack &&
+      s.cad?.status === 'Sent' &&
+      s.cad.sentAt &&
+      new Date(s.tackpack.uploadedAt).getTime() > new Date(s.cad.sentAt).getTime()
+  );
+
 // Links to the other pages. The BOM page selects the style by id, the PO page filters by style no + model + season.
 const bomHref = (s) => `/bom-registration?style=${encodeURIComponent(s.id)}`;
 const poHref = (s) =>
@@ -797,6 +807,8 @@ function RdStyleList({ user }) {
                             </a>
                             <p className="text-[11px] text-zinc-500">
                               {fmtSize(s.tackpack.size)} · {fmtDate(s.tackpack.uploadedAt)}
+                              {s.tackpack.uploadedBy ? ` · by ${s.tackpack.uploadedBy}` : ''}
+                              {s.tackpack.version > 1 ? ` · v${s.tackpack.version}` : ''}
                             </p>
                             <div className="flex flex-wrap gap-1.5">
                               <button type="button" onClick={() => setTackpackFor(s)} className={btnSmall}>
@@ -818,15 +830,21 @@ function RdStyleList({ user }) {
                       <td className={`${td} min-w-[170px]`}>
                         <span
                           className={`inline-block whitespace-nowrap rounded-md border px-1.5 py-0.5 text-xs font-medium ${
-                            s.cad?.status === 'Sent'
-                              ? 'border-teal-300 bg-teal-50 text-teal-800'
-                              : 'border-zinc-300 bg-zinc-50 text-zinc-600'
+                            tackpackChanged(s)
+                              ? 'border-amber-300 bg-amber-50 text-amber-800'
+                              : s.cad?.status === 'Sent'
+                                ? 'border-teal-300 bg-teal-50 text-teal-800'
+                                : 'border-zinc-300 bg-zinc-50 text-zinc-600'
                           }`}
                         >
-                          {s.cad?.status === 'Sent' ? 'Sent to CAD' : 'New R&D Style'}
+                          {tackpackChanged(s) ? 'Tackpack changed' : s.cad?.status === 'Sent' ? 'Sent to CAD' : 'New R&D Style'}
                         </span>
                         <p className="mt-1 text-[11px] text-zinc-500">
-                          {s.cad?.status === 'Sent' ? `Sent ${fmtDate(s.cad.sentAt)}` : 'Not sent yet'}
+                          {tackpackChanged(s)
+                            ? `New Tackpack ${fmtDate(s.tackpack.uploadedAt)}${s.tackpack.uploadedBy ? ` by ${s.tackpack.uploadedBy}` : ''}. Send again to update CAD.`
+                            : s.cad?.status === 'Sent'
+                              ? `Sent ${fmtDate(s.cad.sentAt)}`
+                              : 'Not sent yet'}
                         </p>
                         <button
                           type="button"

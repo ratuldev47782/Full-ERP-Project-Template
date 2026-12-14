@@ -95,6 +95,7 @@ const toClient = (tackpack) =>
         mimeType: tackpack.mimeType || '',
         uploadedAt: tackpack.uploadedAt,
         uploadedBy: tackpack.uploadedBy || '',
+        version: tackpack.version || 1,
       }
     : null;
 
@@ -203,6 +204,7 @@ async function completeUpload(req, res, next) {
       mimeType: session.mimeType || '',
       uploadedAt: new Date(),
       uploadedBy: req.currentUser.username,
+      version: (style.tackpack?.version || 0) + 1,
     };
     await style.save();
 
@@ -283,6 +285,7 @@ async function renameTackpackForStyle(style) {
     mimeType: pack.mimeType || '',
     uploadedAt: pack.uploadedAt,
     uploadedBy: pack.uploadedBy || '',
+    version: pack.version || 1,
   };
 }
 

@@ -34,10 +34,10 @@ const SALES_LINKS = [
   { href: '/booking-bom', label: 'Booking / BOM', icon: ClipboardList },
 ];
 
-// CAD pages: the BOMs that Sales sent with "CAD Proceed", and the Tackpacks that R&D sent.
+// CAD pages: the Tackpacks that R&D sent, then the BOMs Sales sent with "CAD Proceed".
 const CAD_LINKS = [
-  { href: '/cad-bom', label: 'CAD BOM', icon: Ruler },
   { href: '/cad-tackpack', label: 'CAD Tackpack', icon: Download },
+  { href: '/cad-bom', label: 'CAD BOM', icon: Ruler },
 ];
 
 // Pinned to the bottom of the sidebar and hidden for everyone whose role is not Admin.

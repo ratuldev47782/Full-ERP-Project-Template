@@ -89,7 +89,7 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * sizes           embedded array of { size, qty } (size breakdown)
  * image           public path of the uploaded image
  * tackpack        embedded Tackpack file info, or null when none is uploaded:
- *                 { fileName, path, size, mimeType, uploadedAt, uploadedBy }
+ *                 { fileName, path, size, mimeType, uploadedAt, uploadedBy, version }
  *                 path points to frontend/public/Tackpack/<file name> and is
  *                 served by the API at /Tackpack/<file name>.
  * cad             embedded Send to CAD status, or null when never sent:
@@ -242,6 +242,9 @@ const tackpackSchema = new Schema(
     mimeType: { type: String, trim: true, default: '', maxlength: 150 },
     uploadedAt: { type: Date, required: true },
     uploadedBy: { type: String, trim: true, default: '', maxlength: 60 },
+    // 1 for the first upload, +1 for every replacement. The CAD list uses it to
+    // show "Tackpack changed" when the file is newer than the Send to CAD.
+    version: { type: Number, default: 1, min: 1 },
   },
   { _id: false }
 );
