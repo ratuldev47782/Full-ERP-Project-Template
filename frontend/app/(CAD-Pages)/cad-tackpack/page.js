@@ -140,19 +140,20 @@ function CadTackpackList({ user }) {
                 <th className={`${th} text-right`}>File size</th>
                 <th className={th}>Uploaded date</th>
                 <th className={th}>Upload status</th>
+                <th className={th}>CAD status</th>
                 <th className={th}>Download</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
               {loading ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-12 text-center text-sm text-zinc-500">
+                  <td colSpan={11} className="px-4 py-12 text-center text-sm text-zinc-500">
                     Loading Tackpacks…
                   </td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-12 text-center text-sm text-zinc-500">
+                  <td colSpan={11} className="px-4 py-12 text-center text-sm text-zinc-500">
                     No Tackpack found. Send a style from the R&amp;D Style List with Send to CAD.
                   </td>
                 </tr>
@@ -178,6 +179,11 @@ function CadTackpackList({ user }) {
                         }`}
                       >
                         {r.uploadStatus}
+                      </span>
+                    </td>
+                    <td className={td}>
+                      <span className="inline-block whitespace-nowrap rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-800">
+                        New R&D Style
                       </span>
                     </td>
                     <td className={td}>

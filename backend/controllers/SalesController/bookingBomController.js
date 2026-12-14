@@ -31,9 +31,9 @@
 
 const crypto = require('crypto');
 
-const { SalesStyle } = require('../../models/model');
+const { SalesStyle, DevelopmentBom } = require('../../models/model');
 const { HttpError } = require('../userControllers/userController');
-const { round3, orderedByRow } = require('../DevelopmentControllers/requirements');
+const { norm, round3, orderedByRow } = require('../DevelopmentControllers/requirements');
 
 const ROW_FIELDS = [
   'category',
@@ -143,6 +143,41 @@ async function listBookingStyles(req, res, next) {
   try {
     const styles = await SalesStyle.find().sort({ createdAt: -1 }).lean();
     res.json({ styles: await Promise.all(styles.map(toStyle)) });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/**
+ * GET /api/sales/boms/dev-materials?styleNo=&modelCode=&season=
+ * The material rows of the Development BOM of this style, ready to import.
+ * Consumption is NOT copied: the CAD team enters it later.
+ */
+async function listDevMaterials(req, res, next) {
+  try {
+    const styleNo = norm(req.query.styleNo);
+    const modelCode = norm(req.query.modelCode);
+    const season = norm(req.query.season);
+    if (!styleNo || !modelCode || !season) throw new HttpError(400, 'Style no, model code and season are required.');
+
+    const doc = await DevelopmentBom.findOne({ styleNo, modelCode, season }).lean();
+    const materials = (doc?.rows || []).map((r, i) => ({
+      key: r.rowId || `dev-${i}`,
+      category: CATEGORIES.includes(r.category) ? r.category : 'Others',
+      materialName: r.materialName || '',
+      materialModelCode: r.materialModelCode || '',
+      materialDescription: r.materialDescription || '',
+      articleCode: r.articleCode || '',
+      materialColorName: r.materialColorName || '',
+      cuttableWidth: r.cuttableWidth || '',
+      wastage: Number(r.wastage) || 0,
+      size: r.size || '',
+      unit: r.unit || '',
+      supplier: r.supplier || '',
+      countryOrigin: r.countryOrigin || '',
+    }));
+
+    res.json({ materials });
   } catch (error) {
     next(error);
   }
@@ -269,4 +304,4 @@ async function deleteBom(req, res, next) {
   }
 }
 
-module.exports = { listBookingStyles, createBom, saveBom, sendBomToCad, deleteBom };
+module.exports = { listBookingStyles, listDevMaterials, createBom, saveBom, sendBomToCad, deleteBom };

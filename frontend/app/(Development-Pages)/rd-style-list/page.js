@@ -815,9 +815,18 @@ function RdStyleList({ user }) {
                           </button>
                         )}
                       </td>
-                      <td className={`${td} min-w-[150px]`}>
-                        <p className={`text-xs ${s.cad?.status === 'Sent' ? 'font-medium text-teal-800' : 'text-zinc-500'}`}>
-                          {s.cad?.status === 'Sent' ? `Sent ${fmtDate(s.cad.sentAt)}` : 'Not sent'}
+                      <td className={`${td} min-w-[170px]`}>
+                        <span
+                          className={`inline-block whitespace-nowrap rounded-md border px-1.5 py-0.5 text-xs font-medium ${
+                            s.cad?.status === 'Sent'
+                              ? 'border-teal-300 bg-teal-50 text-teal-800'
+                              : 'border-zinc-300 bg-zinc-50 text-zinc-600'
+                          }`}
+                        >
+                          {s.cad?.status === 'Sent' ? 'Sent to CAD' : 'New R&D Style'}
+                        </span>
+                        <p className="mt-1 text-[11px] text-zinc-500">
+                          {s.cad?.status === 'Sent' ? `Sent ${fmtDate(s.cad.sentAt)}` : 'Not sent yet'}
                         </p>
                         <button
                           type="button"

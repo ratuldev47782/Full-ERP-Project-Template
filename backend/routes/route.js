@@ -83,6 +83,8 @@ router.delete('/sales/styles/:id', authMiddleware, salesStyleController.deleteSt
 
 // ---- Sales: Booking / BOM Management (several BOMs per style; needs express.json()) ----
 router.get('/sales/booking', authMiddleware, bookingBomController.listBookingStyles);
+// Development BOM materials of a style, to import into a Booking BOM.
+router.get('/sales/boms/dev-materials', authMiddleware, bookingBomController.listDevMaterials);
 router.post('/sales/boms', authMiddleware, bookingBomController.createBom);
 router.put('/sales/boms/:bomId', authMiddleware, bookingBomController.saveBom);
 // CAD Proceed: sends the selected BOM to the CAD page.

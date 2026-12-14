@@ -3,7 +3,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ImagePlus, Loader2, Plus, Save, Search, Send, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileDown, ImagePlus, Loader2, Plus, Save, Search, Send, Trash2, X } from 'lucide-react';
 import AppShell, { API_URL } from '../../components/AppShell';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700/40';
@@ -314,6 +314,10 @@ function BookingBom({ user }) {
   const [act, setAct] = useState(null); // cell that shows the fill handle
   const [statusFilter, setStatusFilter] = useState('All');
   const [listQuery, setListQuery] = useState('');
+  const [devOpen, setDevOpen] = useState(false); // Development BOM import dialog
+  const [devRows, setDevRows] = useState([]);
+  const [devPicked, setDevPicked] = useState([]); // keys of the selected Development BOM rows
+  const [devLoading, setDevLoading] = useState(false);
   const autoOpened = useRef(false);
   const editorRef = useRef(null);
   const hist = useRef([]); // undo history: one snapshot per change
@@ -662,6 +666,61 @@ function BookingBom({ user }) {
     }
   };
 
+  /* ---------- import the materials of the Development BOM ---------- */
+  const openDevBom = async () => {
+    if (!style) return;
+    setDevOpen(true);
+    setDevLoading(true);
+    setDevRows([]);
+    setDevPicked([]);
+    setMessage(null);
+    try {
+      const qs = new URLSearchParams({ styleNo: style.styleNo, modelCode: style.modelCode, season: style.season });
+      const res = await fetch(`${API}/sales/boms/dev-materials?${qs}`, { headers: authHeaders(user) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || data.message || 'Could not load the Development BOM.');
+      setDevRows(data.materials || []);
+      setDevPicked((data.materials || []).map((r) => r.key));
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+      setDevOpen(false);
+    } finally {
+      setDevLoading(false);
+    }
+  };
+
+  const toggleDev = (key) => setDevPicked((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  const allDevPicked = devRows.length > 0 && devPicked.length === devRows.length;
+
+  const importDev = () => {
+    const picked = devRows.filter((r) => devPicked.includes(r.key));
+    if (!picked.length) return;
+    edit((rs) => [
+      ...rs,
+      ...picked.map((r) => ({
+        category: r.category,
+        materialName: r.materialName,
+        materialModelCode: r.materialModelCode,
+        materialDescription: r.materialDescription,
+        articleCode: r.articleCode,
+        materialColorName: r.materialColorName,
+        cuttableWidth: r.cuttableWidth,
+        consumption: 0, // the CAD team enters the consumption
+        wastage: r.wastage,
+        size: r.size,
+        unit: r.unit,
+        supplier: r.supplier,
+        countryOrigin: r.countryOrigin,
+        unitPrice: 0,
+      })),
+    ]);
+    setDevOpen(false);
+    setMessage({
+      type: 'ok',
+      text: `${picked.length} material row${picked.length === 1 ? '' : 's'} imported from the Development BOM. Enter the unit prices, then Save BOM.`,
+    });
+  };
+
   return (
     <div className="text-zinc-900">
       <h2 className="text-lg font-semibold">Booking / BOM Management</h2>
@@ -873,6 +932,11 @@ function BookingBom({ user }) {
                 </p>
                 {canEdit ? (
                   <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={openDevBom} disabled={busy || saving} className={btnSecondary} title="Copy the material rows of the Development BOM into this BOM">
+                      <span className="inline-flex items-center gap-1.5">
+                        <FileDown className="h-3.5 w-3.5" aria-hidden="true" /> From Development BOM
+                      </span>
+                    </button>
                     <button type="button" onClick={deleteBom} disabled={busy || saving} className={btnDanger}>
                       <span className="inline-flex items-center gap-1.5">
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Delete BOM
@@ -1062,6 +1126,85 @@ function BookingBom({ user }) {
           )}
         </>
       )}
+
+      {devOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4" role="dialog" aria-modal="true" aria-labelledby="dev-bom-title">
+          <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-md border border-zinc-300 bg-white shadow-xl">
+            <div className="flex items-center justify-between gap-3 border-b border-zinc-200 px-4 py-2.5">
+              <div>
+                <h3 id="dev-bom-title" className="text-sm font-semibold">
+                  Materials of the Development BOM
+                </h3>
+                <p className="text-[11px] text-zinc-500">
+                  {style ? `${style.styleNo} / ${style.modelCode} · ${style.season}` : ''} · select the rows to import
+                </p>
+              </div>
+              <button type="button" onClick={() => setDevOpen(false)} aria-label="Close" className={`rounded-md p-1 text-zinc-500 hover:bg-zinc-100 ${focus}`}>
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table className="w-full min-w-[1100px] text-left text-xs">
+                <thead className="sticky top-0 z-10 border-b border-zinc-300 bg-zinc-50 text-zinc-500">
+                  <tr>
+                    <th className="px-2 py-1.5">
+                      <input
+                        type="checkbox"
+                        checked={allDevPicked}
+                        onChange={() => setDevPicked(allDevPicked ? [] : devRows.map((r) => r.key))}
+                        aria-label="Select all materials"
+                      />
+                    </th>
+                    {['Category', 'Material Name', 'Model Code', 'Description', 'Article Code', 'Color', 'Cuttable Width', 'Wastage %', 'Size', 'Unit', 'Supplier', 'Country Origin'].map((h) => (
+                      <th key={h} className="whitespace-nowrap px-2 py-1.5 font-medium">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200">
+                  {devLoading ? (
+                    <tr><td colSpan={13} className="px-3 py-6 text-center text-zinc-500">Loading the Development BOM…</td></tr>
+                  ) : devRows.length === 0 ? (
+                    <tr><td colSpan={13} className="px-3 py-6 text-center text-zinc-500">This style has no Development BOM materials yet.</td></tr>
+                  ) : (
+                    devRows.map((r) => (
+                      <tr key={r.key} className="hover:bg-zinc-50">
+                        <td className="px-2 py-1">
+                          <input type="checkbox" checked={devPicked.includes(r.key)} onChange={() => toggleDev(r.key)} aria-label={`Select ${r.materialName}`} />
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-1">{r.category}</td>
+                        <td className="px-2 py-1 font-medium text-zinc-900">{r.materialName}</td>
+                        <td className="whitespace-nowrap px-2 py-1">{r.materialModelCode || '—'}</td>
+                        <td className="min-w-[180px] px-2 py-1">{r.materialDescription || '—'}</td>
+                        <td className="whitespace-nowrap px-2 py-1">{r.articleCode || '—'}</td>
+                        <td className="whitespace-nowrap px-2 py-1">{r.materialColorName || '—'}</td>
+                        <td className="whitespace-nowrap px-2 py-1">{r.cuttableWidth || '—'}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{r.wastage}</td>
+                        <td className="whitespace-nowrap px-2 py-1">{r.size || '—'}</td>
+                        <td className="whitespace-nowrap px-2 py-1">{r.unit}</td>
+                        <td className="px-2 py-1">{r.supplier || '—'}</td>
+                        <td className="whitespace-nowrap px-2 py-1">{r.countryOrigin || '—'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 bg-zinc-50 px-4 py-2.5">
+              <p className="text-[11px] text-zinc-500">
+                {devPicked.length} of {devRows.length} rows selected. Consumption stays empty until CAD enters it.
+              </p>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setDevOpen(false)} className={btnSecondary}>Cancel</button>
+                <button type="button" onClick={importDev} disabled={!devPicked.length} className={btnPrimary}>
+                  Import {devPicked.length || ''} row{devPicked.length === 1 ? '' : 's'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
