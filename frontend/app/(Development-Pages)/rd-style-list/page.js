@@ -696,8 +696,7 @@ function RdStyleList({ user }) {
         </div>
       ) : null}
 
-      {/* List */}
-  {/* List */}
+   {/* List */}
       <section className="rounded-md border border-zinc-300 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3">
           <h3 className="text-sm font-semibold text-zinc-900">Development styles</h3>
@@ -725,11 +724,13 @@ function RdStyleList({ user }) {
               return (
                 <li key={s.id} className="flex flex-wrap items-start gap-3 p-4 hover:bg-zinc-50">
                   {s.image ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={`${API_URL}${s.image}`} alt={`Style ${s.styleNo}`} className="h-16 w-16 rounded-md border border-zinc-300 object-cover" />
+                    <a href={`${API_URL}${s.image}`} target="_blank" rel="noreferrer" title="Open full image" className="w-full sm:w-56">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={`${API_URL}${s.image}`} alt={`Style ${s.styleNo}`} className="h-56 w-full rounded-md border border-zinc-300 bg-white object-contain" />
+                    </a>
                   ) : (
-                    <div className="flex h-16 w-16 items-center justify-center rounded-md border border-zinc-300 bg-zinc-100 text-zinc-400">
-                      <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                    <div className="flex h-56 w-full items-center justify-center rounded-md border border-zinc-300 bg-zinc-100 text-zinc-400 sm:w-56">
+                      <ImagePlus className="h-6 w-6" aria-hidden="true" />
                     </div>
                   )}
 
