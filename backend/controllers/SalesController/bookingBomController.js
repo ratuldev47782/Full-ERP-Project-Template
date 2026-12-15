@@ -189,11 +189,15 @@ async function createBom(req, res, next) {
     const { styleId } = req.body || {};
     if (!SalesStyle.base.isValidObjectId(styleId)) throw new HttpError(404, 'Style not found.');
 
-    const qty = Number(req.body.qty);
-    if (!Number.isFinite(qty) || qty < 1) throw new HttpError(400, 'BOM quantity must be at least 1.');
-
     const style = await SalesStyle.findById(styleId);
     if (!style) throw new HttpError(404, 'Style not found.');
+
+    // The first BOM defaults to the Total order qty / CPT booked qty of the style.
+    const rawQty = req.body.qty === '' || req.body.qty === null || req.body.qty === undefined
+      ? (style.boms.length === 0 ? style.totalOrderQty : undefined)
+      : req.body.qty;
+    const qty = Number(rawQty);
+    if (!Number.isFinite(qty) || qty < 1) throw new HttpError(400, 'BOM quantity must be at least 1.');
 
     style.boms.push({
       bomNo: nextBomNo(style),

@@ -395,7 +395,9 @@ function BookingBom({ user }) {
     setDirty(false);
     setMessage(null);
     setQuery('');
-    setNewBom(false);
+    // The first BOM takes the Total order qty / CPT booked qty of the style.
+    setNewBom(!b);
+    setNewQty(!b && s.totalOrderQty ? String(s.totalOrderQty) : '');
   };
 
   // Coming from the Style List (?style=<id>): open that style automatically.
@@ -864,7 +866,7 @@ function BookingBom({ user }) {
             <div className="mb-1.5 flex flex-wrap items-center gap-2">
               <h4 className="text-xs font-semibold">BOMs of this style</h4>
               <span className="text-[11px] text-zinc-500">Each BOM has its own number and quantity.</span>
-              <button type="button" onClick={() => setNewBom((v) => !v)} className={`${btnSecondary} ml-auto py-0.5`}>
+              <button type="button" onClick={() => setNewBom((v) => { const next = !v; if (next && style.boms.length === 0) setNewQty(style.totalOrderQty ? String(style.totalOrderQty) : ''); return next; })} className={`${btnSecondary} ml-auto py-0.5`}>
                 <span className="inline-flex items-center gap-1">
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" /> New BOM
                 </span>
@@ -878,6 +880,7 @@ function BookingBom({ user }) {
                   <input type="number" min={1} value={newQty} onChange={(e) => setNewQty(e.target.value)} placeholder="e.g. 100000" className={`${inputCls} w-40 tabular-nums`} />
                 </div>
                 <p className="text-[11px] text-zinc-500">
+                  {style.boms.length === 0 ? 'First BOM: quantity is the Total order qty / CPT booked qty from the Style List. ' : ''}
                   Number is automatic: BOM-{style.styleNo}-{String(style.season || '').replace(/\s+/g, '-')}-NN
                 </p>
                 <div className="ml-auto flex gap-2">
