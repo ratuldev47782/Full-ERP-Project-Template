@@ -61,6 +61,7 @@ router.delete('/bom', authMiddleware, bomController.deleteBom);
 // The fixed paths below ('/po/customers' etc.) must stay above any future '/po/:id' GET route.
 router.get('/po/customers', authMiddleware, poController.listCustomers);
 router.get('/po/suppliers', authMiddleware, poController.listSuppliers);
+router.get('/po/seasons', authMiddleware, poController.listSeasons);
 router.get('/po/materials', authMiddleware, poController.listMaterials);
 router.get('/po', authMiddleware, poController.listPos);
 router.post('/po', authMiddleware, poController.createPo);

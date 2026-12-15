@@ -22,6 +22,9 @@ const { Style, DevelopmentBom, PurchaseOrder } = require('../../models/model');
 const norm = (v) => String(v || '').trim().toUpperCase();
 const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
 const keyOf = (styleNo, modelCode, season) => `${norm(styleNo)}|${norm(modelCode)}|${norm(season)}`;
+/** BOM number of a development BOM: BOM-<style no>-<model no>-<season>. */
+const bomNoOf = (styleNo, modelCode, season) =>
+  `BOM-${norm(styleNo)}-${norm(modelCode)}-${norm(season).replace(/\s+/g, '-')}`;
 
 const calcRequired = (row, orderQty) =>
   round3((Number(row.consumption) || 0) * (Number(orderQty) || 0) * (1 + (Number(row.wastage) || 0) / 100));
@@ -115,7 +118,7 @@ async function withCalcs(bom) {
     const orderedQty = ordered.get(r.rowId) || 0;
     return { ...r, requiredQty, orderedQty, remainingQty: round3(requiredQty - orderedQty), pos: breakdown.get(r.rowId) || [] };
   });
-  return { ...bom, orderQty, rows };
+  return { ...bom, bomNo: bom.bomNo || bomNoOf(bom.styleNo, bom.modelCode, bom.season), orderQty, rows };
 }
 
-module.exports = { norm, round3, keyOf, fmtList, calcRequired, styleTotals, orderedByRow, poBreakdownByRow, usageOf, ensureRowIds, withCalcs };
+module.exports = { norm, round3, keyOf, bomNoOf, fmtList, calcRequired, styleTotals, orderedByRow, poBreakdownByRow, usageOf, ensureRowIds, withCalcs };

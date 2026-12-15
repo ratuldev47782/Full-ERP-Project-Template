@@ -22,7 +22,7 @@
 const crypto = require('crypto');
 const { Style, DevelopmentBom } = require('../../models/model');
 const { HttpError, isAdmin } = require('../userControllers/userController');
-const { norm, fmtList, orderedByRow, ensureRowIds, withCalcs, usageOf } = require('./requirements');
+const { norm, bomNoOf, fmtList, orderedByRow, ensureRowIds, withCalcs, usageOf } = require('./requirements');
 
 const FIELDS = [
   'category',
@@ -78,10 +78,14 @@ async function saveBom(req, res, next) {
     if (!doc) {
       doc = new DevelopmentBom({
         ...key,
+        bomNo: bomNoOf(key.styleNo, key.modelCode, key.season),
         registeredBy: { userId: req.currentUser._id, username: req.currentUser.username }, // never trusted from the browser
       });
-    } else if (String(doc.registeredBy?.userId) !== String(req.currentUser._id) && !isAdmin(req.currentUser)) {
-      throw new HttpError(403, 'Only the person who created this BOM or an admin can edit it.');
+    } else {
+      if (String(doc.registeredBy?.userId) !== String(req.currentUser._id) && !isAdmin(req.currentUser)) {
+        throw new HttpError(403, 'Only the person who created this BOM or an admin can edit it.');
+      }
+      if (!doc.bomNo) doc.bomNo = bomNoOf(key.styleNo, key.modelCode, key.season);
     }
 
     // Keep a row's id only if it really belongs to this BOM; everything else gets a new id.

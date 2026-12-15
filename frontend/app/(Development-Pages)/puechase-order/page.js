@@ -20,7 +20,6 @@ const thead = 'sticky top-0 z-10 border-b border-zinc-300 bg-zinc-50 text-zinc-5
 const labelCls = 'mb-0.5 block text-xs font-medium text-zinc-700';
 
 const API = `${API_URL}/api`;
-const todayISO = () => new Date().toISOString().slice(0, 10);
 const fmtDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-') : '—';
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
@@ -32,6 +31,7 @@ const eq = (a, b) => String(a || '').trim().toUpperCase() === String(b || '').tr
 /* ---------- every BOM field, shown the same way in the form and in expanded POs ---------- */
 // num: formatted as a quantity (null / undefined on older POs shows a dash).
 const MAT_COLS = [
+  { key: 'bomNo', label: 'BOM no', cls: 'whitespace-nowrap font-semibold' },
   { key: 'styleNo', label: 'Style no', cls: 'whitespace-nowrap font-semibold' },
   { key: 'modelCode', label: 'Model no', cls: 'whitespace-nowrap' },
   { key: 'season', label: 'Season', cls: 'whitespace-nowrap' },
@@ -132,9 +132,9 @@ function PurchaseOrders({ user }) {
   const [picked, setPicked] = useState({}); // groupKey -> true/false
   const [qtys, setQtys] = useState({}); // rowId -> order qty (string)
   const [matLoading, setMatLoading] = useState(false);
-  const [orderDate, setOrderDate] = useState(todayISO());
-  const [deliveryDate, setDeliveryDate] = useState('');
-  const [remarks, setRemarks] = useState('');
+  const [seasons, setSeasons] = useState([]);
+  const [season, setSeason] = useState('');
+  const [bomView, setBomView] = useState(null); // BOM group shown read-only
   const [saving, setSaving] = useState(false);
 
   const call = useCallback(
@@ -271,12 +271,12 @@ function PurchaseOrders({ user }) {
     setCustomer('');
     setSuppliers([]);
     setSupplier('');
+    setSeasons([]);
+    setSeason('');
     setGroups([]);
     setPicked({});
     setQtys({});
-    setOrderDate(todayISO());
-    setDeliveryDate('');
-    setRemarks('');
+    setBomView(null);
   };
 
   const openNew = () => {
@@ -289,6 +289,8 @@ function PurchaseOrders({ user }) {
     setCustomer(c);
     setSupplier('');
     setSuppliers([]);
+    setSeasons([]);
+    setSeason('');
     setGroups([]);
     setPicked({});
     setQtys({});
@@ -302,13 +304,29 @@ function PurchaseOrders({ user }) {
 
   const pickSupplier = async (s) => {
     setSupplier(s);
+    setSeasons([]);
+    setSeason('');
     setGroups([]);
     setPicked({});
     setQtys({});
     if (!s) return;
+    try {
+      const list = (await call(`/po/seasons?customer=${encodeURIComponent(customer)}&supplier=${encodeURIComponent(s)}`)).seasons || [];
+      setSeasons(list);
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    }
+  };
+
+  const pickSeason = async (sea) => {
+    setSeason(sea);
+    setGroups([]);
+    setPicked({});
+    setQtys({});
+    if (!sea) return;
     setMatLoading(true);
     try {
-      const list = (await call(`/po/materials?customer=${encodeURIComponent(customer)}&supplier=${encodeURIComponent(s)}`)).groups || [];
+      const list = (await call(`/po/materials?customer=${encodeURIComponent(customer)}&supplier=${encodeURIComponent(supplier)}&season=${encodeURIComponent(sea)}`)).groups || [];
       setGroups(list);
       setPicked(Object.fromEntries(list.map((g) => [groupKey(g), true])));
       // Start with the remaining qty on every line; change what you do not want to order now.
@@ -323,7 +341,7 @@ function PurchaseOrders({ user }) {
   const setAllPicked = (value) => setPicked(Object.fromEntries(groups.map((g) => [groupKey(g), value])));
 
   const lines = useMemo(
-    () => groups.filter((g) => picked[groupKey(g)]).flatMap((g) => g.items.map((it) => ({ g, it, row: { ...it, styleNo: g.styleNo, modelCode: g.modelCode, season: g.season } }))),
+    () => groups.filter((g) => picked[groupKey(g)]).flatMap((g) => g.items.map((it) => ({ g, it, row: { ...it, bomNo: g.bomNo, styleNo: g.styleNo, modelCode: g.modelCode, season: g.season } }))),
     [groups, picked]
   );
 
@@ -338,8 +356,7 @@ function PurchaseOrders({ user }) {
     e.preventDefault();
     if (!customer) return setMessage({ type: 'error', text: 'Select a buyer.' });
     if (!supplier) return setMessage({ type: 'error', text: 'Select a supplier.' });
-    if (!orderDate) return setMessage({ type: 'error', text: 'Order date is required.' });
-    if (deliveryDate && deliveryDate < orderDate) return setMessage({ type: 'error', text: 'Delivery date cannot be before the order date.' });
+    if (!season) return setMessage({ type: 'error', text: 'Select a season.' });
     if (orderedLines.length === 0) return setMessage({ type: 'error', text: 'Enter an order quantity for at least one material.' });
     const over = orderedLines.find(({ it }) => Number(qtys[it.rowId]) > it.remainingQty + 0.0005);
     if (over) return setMessage({ type: 'error', text: `${over.g.styleNo} / ${over.it.materialName}: order qty is more than the remaining ${fmtQty(over.it.remainingQty)}.` });
@@ -353,9 +370,7 @@ function PurchaseOrders({ user }) {
         body: JSON.stringify({
           customer,
           supplier,
-          orderDate,
-          deliveryDate,
-          remarks,
+          season,
           lines: orderedLines.map(({ it }) => ({ rowId: it.rowId, qty: Number(qtys[it.rowId]) })),
         }),
       });
@@ -471,7 +486,7 @@ function PurchaseOrders({ user }) {
           </div>
 
           <div className="space-y-3 px-4 py-3">
-            <div className="grid gap-3 md:grid-cols-5">
+            <div className="grid gap-3 md:grid-cols-3">
               <div>
                 <label className={labelCls}>Buyer<span className="text-red-700"> *</span></label>
                 <select value={customer} onChange={(e) => pickCustomer(e.target.value)} className={inputCls}>
@@ -487,16 +502,11 @@ function PurchaseOrders({ user }) {
                 </select>
               </div>
               <div>
-                <label className={labelCls}>Order date<span className="text-red-700"> *</span></label>
-                <input type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} className={`${inputCls} tabular-nums`} />
-              </div>
-              <div>
-                <label className={labelCls}>Delivery date</label>
-                <input type="date" min={orderDate} value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className={`${inputCls} tabular-nums`} />
-              </div>
-              <div>
-                <label className={labelCls}>Remarks</label>
-                <input value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Optional" className={inputCls} />
+                <label className={labelCls}>Season<span className="text-red-700"> *</span></label>
+                <select value={season} onChange={(e) => pickSeason(e.target.value)} disabled={!supplier} className={inputCls}>
+                  <option value="">{!supplier ? 'Select supplier first' : seasons.length ? 'Select season' : 'No seasons for this supplier'}</option>
+                  {seasons.map((s) => <option key={s}>{s}</option>)}
+                </select>
               </div>
             </div>
 
@@ -514,11 +524,11 @@ function PurchaseOrders({ user }) {
 
             {groups.length > 0 ? (
               <>
-                {/* Styles / models / seasons */}
+                {/* BOMs: BOM no with style and model no; full BOM opens read-only */}
                 <div className="rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2">
                   <div className="mb-1.5 flex items-center justify-between gap-3">
                     <p className="text-xs font-medium text-zinc-700">
-                      Styles and models <span className="font-normal tabular-nums text-zinc-500">({groups.filter((g) => picked[groupKey(g)]).length} of {groups.length} selected)</span>
+                      BOMs <span className="font-normal tabular-nums text-zinc-500">({groups.filter((g) => picked[groupKey(g)]).length} of {groups.length} selected)</span>
                     </p>
                     <div className="flex gap-3 text-xs">
                       <button type="button" onClick={() => setAllPicked(true)} className={`text-teal-800 hover:underline ${focus}`}>Select all</button>
@@ -529,13 +539,18 @@ function PurchaseOrders({ user }) {
                     {groups.map((g) => {
                       const k = groupKey(g);
                       return (
-                        <label key={k} className={`inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1 text-xs ${picked[k] ? 'border-teal-700 bg-white text-zinc-900' : 'border-zinc-300 bg-white text-zinc-500'}`}>
-                          <input type="checkbox" checked={Boolean(picked[k])} onChange={(e) => setPicked((p) => ({ ...p, [k]: e.target.checked }))} className="accent-teal-800" />
-                          <span className="font-semibold">{g.styleNo}</span>
-                          <span>/ {g.modelCode}</span>
-                          <span>{g.season}</span>
-                          <span className="tabular-nums text-zinc-500">{fmtQty(g.orderQty)} pcs</span>
-                        </label>
+                        <div key={k} className={`inline-flex items-center gap-2 rounded-md border bg-white px-2.5 py-1 text-xs ${picked[k] ? 'border-teal-700 text-zinc-900' : 'border-zinc-300 text-zinc-500'}`}>
+                          <label className="inline-flex cursor-pointer items-center gap-2">
+                            <input type="checkbox" checked={Boolean(picked[k])} onChange={(e) => setPicked((p) => ({ ...p, [k]: e.target.checked }))} className="accent-teal-800" />
+                            <span className="font-semibold">{g.bomNo}</span>
+                            <span>Style <span className="font-semibold">{g.styleNo}</span></span>
+                            <span>Model <span className="font-semibold">{g.modelCode}</span></span>
+                            <span className="tabular-nums text-zinc-500">{fmtQty(g.orderQty)} pcs</span>
+                          </label>
+                          <button type="button" onClick={() => setBomView(g)} className={`rounded-md border border-zinc-300 px-2 py-0.5 text-[11px] font-medium text-teal-800 hover:bg-teal-50 ${focus}`}>
+                            View full BOM
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -807,6 +822,50 @@ function PurchaseOrders({ user }) {
           </table>
         </div>
       </section>
+
+      {/* ---------- Full BOM (read-only) ---------- */}
+      {bomView ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`BOM ${bomView.bomNo}`}
+          onClick={() => setBomView(null)}
+        >
+          <div className="flex max-h-[85vh] w-full max-w-6xl flex-col overflow-hidden rounded-md border border-zinc-300 bg-white" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3 border-b border-zinc-200 px-4 py-2.5">
+              <div>
+                <h3 className="text-sm font-semibold text-zinc-900">{bomView.bomNo}</h3>
+                <p className="mt-0.5 text-xs text-zinc-600">
+                  Style <span className="font-semibold">{bomView.styleNo}</span> · Model <span className="font-semibold">{bomView.modelCode}</span> · {bomView.season} · <span className="tabular-nums">{fmtQty(bomView.orderQty)} pcs</span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-zinc-500">View only. The BOM cannot be edited here.</p>
+              </div>
+              <button type="button" onClick={() => setBomView(null)} aria-label="Close BOM" className={`rounded-md p-1.5 text-zinc-500 hover:bg-zinc-50 ${focus}`}>
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="overflow-auto">
+              <table className="w-full min-w-[2500px] text-left text-xs">
+                <thead className={thead}>
+                  <tr>
+                    <MatHead />
+                    <th className={`${th} text-right`}>BOM required</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
+                  {(bomView.bomRows || []).map((r, i) => (
+                    <tr key={r.rowId || `bom-row-${i}`}>
+                      <MatCells row={{ ...r, bomNo: bomView.bomNo, styleNo: bomView.styleNo, modelCode: bomView.modelCode, season: bomView.season }} />
+                      <td className={`${td} text-right`}>{fmtQty(r.requiredQty)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

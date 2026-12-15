@@ -324,6 +324,7 @@ const bomRowSchema = new Schema(
 
 const developmentBomSchema = new Schema(
   {
+    bomNo: { type: String, trim: true, uppercase: true, default: '', maxlength: 90 },
     styleNo: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     modelCode: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     season: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
@@ -347,6 +348,7 @@ developmentBomSchema.index({ styleNo: 1, modelCode: 1, season: 1 }, { unique: tr
 
 const poLineSchema = new Schema(
   {
+    bomNo: { type: String, trim: true, uppercase: true, default: '', maxlength: 90 },
     styleNo: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     modelCode: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     season: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },

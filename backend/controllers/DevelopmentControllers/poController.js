@@ -19,7 +19,7 @@
 
 const { Style, DevelopmentBom, PurchaseOrder } = require('../../models/model');
 const { HttpError, isAdmin } = require('../userControllers/userController');
-const { round3, keyOf, calcRequired, styleTotals, orderedByRow } = require('./requirements');
+const { round3, keyOf, bomNoOf, calcRequired, styleTotals, orderedByRow } = require('./requirements');
 
 const EPS = 0.0005;
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
@@ -29,8 +29,10 @@ const toClient = ({ _id, ...rest }) => ({ id: String(_id), ...rest });
  * Every style + model + season of the buyer that has a BOM, with its material rows
  * (only rows of `supplier` when one is given) and Required / Ordered / Remaining.
  */
-async function loadGroups(customer, supplier) {
-  const totals = await styleTotals({ customer });
+async function loadGroups(customer, supplier, season = '') {
+  const filter = { customer };
+  if (season) filter.season = String(season).trim().toUpperCase();
+  const totals = await styleTotals(filter);
   if (!totals.size) return [];
 
   const styleNos = [...new Set([...totals.values()].map((g) => g.styleNo))];
@@ -41,33 +43,34 @@ async function loadGroups(customer, supplier) {
   const groups = [];
   for (const b of boms) {
     const orderQty = totals.get(keyOf(b.styleNo, b.modelCode, b.season)).orderQty;
-    const items = b.rows
-      .filter((r) => !supplier || same(r.supplier, supplier))
-      .map((r) => {
-        const requiredQty = calcRequired(r, orderQty);
-        const orderedQty = ordered.get(r.rowId) || 0;
-        return {
-          rowId: r.rowId,
-          category: r.category,
-          materialName: r.materialName,
-          materialModelCode: r.materialModelCode || '',
-          materialDescription: r.materialDescription || '',
-          articleCode: r.articleCode || '',
-          materialColorName: r.materialColorName || '',
-          gmtsModel: r.gmtsModel || '',
-          cuttableWidth: r.cuttableWidth || '',
-          countryOrigin: r.countryOrigin || '',
-          size: r.size || '',
-          unit: r.unit,
-          supplier: r.supplier || '',
-          consumption: r.consumption || 0,
-          wastage: r.wastage || 0,
-          requiredQty,
-          orderedQty,
-          remainingQty: round3(requiredQty - orderedQty),
-        };
-      });
-    if (items.length) groups.push({ styleNo: b.styleNo, modelCode: b.modelCode, season: b.season, orderQty, items });
+    const bomNo = b.bomNo || bomNoOf(b.styleNo, b.modelCode, b.season);
+    const rowOut = (r) => {
+      const requiredQty = calcRequired(r, orderQty);
+      const orderedQty = ordered.get(r.rowId) || 0;
+      return {
+        rowId: r.rowId,
+        category: r.category,
+        materialName: r.materialName,
+        materialModelCode: r.materialModelCode || '',
+        materialDescription: r.materialDescription || '',
+        articleCode: r.articleCode || '',
+        materialColorName: r.materialColorName || '',
+        gmtsModel: r.gmtsModel || '',
+        cuttableWidth: r.cuttableWidth || '',
+        countryOrigin: r.countryOrigin || '',
+        size: r.size || '',
+        unit: r.unit,
+        supplier: r.supplier || '',
+        consumption: r.consumption || 0,
+        wastage: r.wastage || 0,
+        requiredQty,
+        orderedQty,
+        remainingQty: round3(requiredQty - orderedQty),
+      };
+    };
+    const bomRows = b.rows.map(rowOut);
+    const items = bomRows.filter((r) => !supplier || same(r.supplier, supplier));
+    if (items.length) groups.push({ bomNo, styleNo: b.styleNo, modelCode: b.modelCode, season: b.season, orderQty, items, bomRows });
   }
   return groups.sort(
     (a, b) => a.styleNo.localeCompare(b.styleNo) || a.modelCode.localeCompare(b.modelCode) || a.season.localeCompare(b.season)
@@ -109,12 +112,27 @@ async function listSuppliers(req, res, next) {
   }
 }
 
+async function listSeasons(req, res, next) {
+  try {
+    const customer = String(req.query.customer || '').trim();
+    const supplier = String(req.query.supplier || '').trim();
+    if (!customer) throw new HttpError(400, 'Buyer is required.');
+    const groups = await loadGroups(customer, supplier);
+    const seasons = [...new Set(groups.map((g) => g.season).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    res.json({ seasons });
+  } catch (error) {
+    next(error);
+  }
+}
+
 async function listMaterials(req, res, next) {
   try {
     const customer = String(req.query.customer || '').trim();
     const supplier = String(req.query.supplier || '').trim();
+    const season = String(req.query.season || '').trim();
     if (!customer || !supplier) throw new HttpError(400, 'Buyer and supplier are required.');
-    res.json({ groups: await loadGroups(customer, supplier) });
+    if (!season) throw new HttpError(400, 'Season is required.');
+    res.json({ groups: await loadGroups(customer, supplier, season) });
   } catch (error) {
     next(error);
   }
@@ -151,7 +169,8 @@ async function createPo(req, res, next) {
     }
 
     // Re-read the BOMs: material details and limits come from the server.
-    const groups = await loadGroups(customer, supplier);
+    const season = String(req.body.season || '').trim();
+    const groups = await loadGroups(customer, supplier, season);
     const byRow = new Map();
     groups.forEach((g) => g.items.forEach((it) => byRow.set(it.rowId, { g, it })));
 
@@ -164,6 +183,7 @@ async function createPo(req, res, next) {
         throw new HttpError(400, `${g.styleNo} / ${it.materialName}: order qty ${qty} is more than the remaining ${it.remainingQty}.`);
       }
       lines.push({
+        bomNo: g.bomNo,
         styleNo: g.styleNo,
         modelCode: g.modelCode,
         season: g.season,
@@ -250,4 +270,4 @@ async function deletePo(req, res, next) {
   }
 }
 
-module.exports = { listCustomers, listSuppliers, listMaterials, listPos, createPo, cancelPo, deletePo };
+module.exports = { listCustomers, listSuppliers, listSeasons, listMaterials, listPos, createPo, cancelPo, deletePo };
