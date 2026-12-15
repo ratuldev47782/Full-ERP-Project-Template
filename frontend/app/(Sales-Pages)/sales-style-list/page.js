@@ -70,7 +70,7 @@ const rdText = ({ status, matches, season }) => {
   if (status === 'checking') return 'Checking the R&D Style List…';
   if (status === 'error') return 'Could not check the R&D Style List. Check the server and try again.';
   if (status === 'found') {
-    return `R&D style found (${matches[0].season}). Common info filled from the R&D Style List and can be changed.`;
+    return `R&D style found (${matches[0].season}). Common info is filled from the R&D Style List and cannot be changed.`;
   }
   if (status === 'none') {
     return `No R&D style for this style no + model in ${season}. Fill the details, or register the style in the R&D Style List first.`;
@@ -122,6 +122,8 @@ function SalesStyleList({ user }) {
     [form.totalOrderQty, form.fob]
   );
   const lockKey = Boolean(editing) && (editing.bomCount || 0) > 0;
+  // A new style picked from the R&D Style List takes these fields from R&D and cannot change them.
+  const lockRd = Boolean(!editing && rdStyleId);
 
   /* ---------- popup: Escape closes ---------- */
   useEffect(() => {
@@ -749,31 +751,31 @@ function SalesStyleList({ user }) {
 
               {/* Customer / brand */}
               <div className="grid gap-3 md:grid-cols-2">
-                <Field label="Customer name" required>
-                  <select value={form.customer} onChange={set('customer')} className={inputCls}>
+                <Field label="Customer name" required hint={lockRd ? 'Comes from the R&D Style List and cannot be changed.' : undefined}>
+                  <select value={form.customer} onChange={set('customer')} disabled={lockRd} className={inputCls}>
                     <option value="">Select customer</option>
                     {CUSTOMERS.map((c) => (
                       <option key={c}>{c}</option>
                     ))}
                   </select>
                 </Field>
-                <Field label="Brand name" required>
-                  <input value={form.brandName} onChange={set('brandName')} placeholder="Enter brand name, e.g. WEDZE" className={inputCls} />
+                <Field label="Brand name" required hint={lockRd ? 'Comes from the R&D Style List and cannot be changed.' : undefined}>
+                  <input value={form.brandName} onChange={set('brandName')} disabled={lockRd} placeholder="Enter brand name, e.g. WEDZE" className={inputCls} />
                 </Field>
               </div>
 
               {/* Description */}
-              <Field label="Style / product description">
-                <textarea value={form.description} onChange={set('description')} rows={2} placeholder="Type style description" className={`${inputCls} resize-y`} />
+              <Field label="Style / product description" hint={lockRd ? 'Comes from the R&D Style List and cannot be changed.' : undefined}>
+                <textarea value={form.description} onChange={set('description')} rows={2} disabled={lockRd} placeholder="Type style description" className={`${inputCls} resize-y`} />
               </Field>
 
               {/* Color / product */}
               <div className="grid gap-3 md:grid-cols-2">
-                <Field label="Color name" required>
-                  <input value={form.colorName} onChange={set('colorName')} placeholder="Enter color name" className={inputCls} />
+                <Field label="Color name" required hint={lockRd ? 'Comes from the R&D Style List and cannot be changed.' : undefined}>
+                  <input value={form.colorName} onChange={set('colorName')} disabled={lockRd} placeholder="Enter color name" className={inputCls} />
                 </Field>
-                <Field label="Product type" required>
-                  <select value={form.productType} onChange={set('productType')} className={inputCls}>
+                <Field label="Product type" required hint={lockRd ? 'Comes from the R&D Style List and cannot be changed.' : undefined}>
+                  <select value={form.productType} onChange={set('productType')} disabled={lockRd} className={inputCls}>
                     <option value="">Select type of product</option>
                     {PRODUCT_TYPES.map((p) => (
                       <option key={p}>{p}</option>

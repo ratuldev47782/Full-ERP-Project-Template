@@ -2,7 +2,7 @@
 
 'use client';
 
-import { FileDown, ImagePlus, Loader2, Lock, Minus, Pencil, Plus, Search, Send, Trash2, X } from 'lucide-react';
+import { FileDown, ImagePlus, Loader2, Lock, Pencil, Plus, Search, Send, Trash2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AppShell, { API_URL, isAdminUser } from '../../components/AppShell';
@@ -623,21 +623,13 @@ function RdStyleList({ user }) {
               {/* Quantity / sizes */}
               <div className="grid gap-3 md:grid-cols-3">
                 <Field label="Sample order quantity" required>
-                  <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => setQty(form.orderQty - 1)} aria-label="Decrease quantity" className={`${btnSecondary} px-2.5`}>
-                      <Minus className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                    <input
-                      type="number"
-                      min={0}
-                      value={form.orderQty}
-                      onChange={(e) => setQty(Number(e.target.value) || 0)}
-                      className={`${inputCls} w-20 text-center tabular-nums`}
-                    />
-                    <button type="button" onClick={() => setQty(form.orderQty + 1)} aria-label="Increase quantity" className={`${btnSecondary} px-2.5`}>
-                      <Plus className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={form.orderQty}
+                    onChange={(e) => setQty(Number(e.target.value.replace(/\D/g, '')) || 0)}
+                    className={`${inputCls} w-32 tabular-nums`}
+                  />
                 </Field>
 
                 <div className="md:col-span-2">
@@ -705,6 +697,7 @@ function RdStyleList({ user }) {
       ) : null}
 
       {/* List */}
+  {/* List */}
       <section className="rounded-md border border-zinc-300 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3">
           <h3 className="text-sm font-semibold text-zinc-900">Development styles</h3>
@@ -714,198 +707,107 @@ function RdStyleList({ user }) {
           </div>
         </div>
 
-        <div className="overflow-auto">
-          <table className="w-full min-w-[1900px] text-left text-[13px]">
-            <thead className={thead}>
-              <tr>
-                <th className={th}>Image</th>
-                <th className={th}>Style no</th>
-                <th className={th}>Model code</th>
-                <th className={th}>Season</th>
-                <th className={th}>Color</th>
-                <th className={th}>Customer</th>
-                <th className={th}>Brand</th>
-                <th className={th}>Buyer developer</th>
-                <th className={th}>HKD developer</th>
-                <th className={th}>Product type</th>
-                <th className={th}>Sample type</th>
-                <th className={th}>Description</th>
-                <th className={`${th} text-right`}>Qty</th>
-                <th className={th}>Size breakdown</th>
-                <th className={th}>Order date</th>
-                <th className={th}>Submission</th>
-                <th className={th}>Registered by</th>
-                <th className={th}>Created</th>
-                <th className={th}>Tackpack</th>
-                <th className={th}>Send to CAD</th>
-                <th className={th}>Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
-              {loading ? (
-                <tr>
-                  <td colSpan={21} className="px-4 py-12 text-center text-sm text-zinc-500">
-                    Loading styles…
-                  </td>
-                </tr>
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={21} className="px-4 py-12 text-center text-sm text-zinc-500">
-                    {styles.length === 0 ? 'No development styles yet. Select New style to add the first one.' : 'No styles match your search.'}
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((s) => {
-                  const hasBom = s.bomRows !== null && s.bomRows !== undefined;
-                  const blocked = Boolean(deleteBlock(s));
-                  return (
-                    <tr key={s.id} className="hover:bg-zinc-50">
-                      <td className={td}>
-                        {s.image ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={`${API_URL}${s.image}`} alt={`Style ${s.styleNo}`} className="h-10 w-10 rounded-md border border-zinc-300 object-cover" />
-                        ) : (
-                          <div className="flex h-10 w-10 items-center justify-center rounded-md border border-zinc-300 bg-zinc-100 text-zinc-400">
-                            <ImagePlus className="h-4 w-4" aria-hidden="true" />
-                          </div>
-                        )}
-                      </td>
-                      <td className={`${td} whitespace-nowrap font-semibold text-zinc-900`}>{s.styleNo}</td>
-                      <td className={`${td} whitespace-nowrap font-semibold`}>{s.modelCode}</td>
-                      <td className={`${td} whitespace-nowrap`}>{s.season}</td>
-                      <td className={td}>{s.colorName}</td>
-                      <td className={td}>{s.customer}</td>
-                      <td className={td}>{s.brandName}</td>
-                      <td className={td}>{s.buyerDeveloper}</td>
-                      <td className={td}>{s.hkdDeveloper}</td>
-                      <td className={td}>{s.productType}</td>
-                      <td className={td}>{s.sampleType}</td>
-                      <td className={`${td} min-w-[200px] max-w-[280px] whitespace-pre-wrap text-zinc-700`}>{s.description || '—'}</td>
-                      <td className={`${td} text-right font-semibold`}>{s.orderQty}</td>
-                      <td className={`${td} min-w-[180px]`}>
-                        <div className="flex flex-wrap gap-1">
-                          {(s.sizes || []).map((z, i) => (
-                            <span key={`${z.size}-${i}`} className="whitespace-nowrap rounded-md border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-700">
-                              {z.size} <span className="text-teal-800">×{z.qty}</span>
-                            </span>
-                          ))}
+        {loading || filtered.length === 0 ? (
+          <p className="px-4 py-12 text-center text-sm text-zinc-500">
+            {loading ? 'Loading styles…' : styles.length === 0 ? 'No development styles yet. Select New style to add the first one.' : 'No styles match your search.'}
+          </p>
+        ) : (
+          <ul className="divide-y divide-zinc-200 text-[13px] tabular-nums text-zinc-800 [overflow-wrap:anywhere]">
+            {filtered.map((s) => {
+              const hasBom = s.bomRows !== null && s.bomRows !== undefined;
+              const changed = tackpackChanged(s);
+              const sent = s.cad?.status === 'Sent';
+              const details = [
+                ['Customer', s.customer], ['Brand', s.brandName], ['Buyer developer', s.buyerDeveloper], ['HKD developer', s.hkdDeveloper],
+                ['Product type', s.productType], ['Sample type', s.sampleType], ['Qty', s.orderQty], ['Order date', fmtDate(s.orderDate)],
+                ['Submission', fmtDate(s.submissionDate)], ['Registered by', s.registeredBy?.username || '—'], ['Created', fmtDate(s.createdAt)],
+              ];
+              return (
+                <li key={s.id} className="flex flex-wrap items-start gap-3 p-4 hover:bg-zinc-50">
+                  {s.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={`${API_URL}${s.image}`} alt={`Style ${s.styleNo}`} className="h-16 w-16 rounded-md border border-zinc-300 object-cover" />
+                  ) : (
+                    <div className="flex h-16 w-16 items-center justify-center rounded-md border border-zinc-300 bg-zinc-100 text-zinc-400">
+                      <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                  )}
+
+                  <div className="min-w-0 flex-1 basis-52 space-y-2">
+                    <p className="text-sm font-semibold text-zinc-900">
+                      {s.styleNo} / {s.modelCode} <span className="font-normal text-zinc-500">{s.season}, {s.colorName}</span>
+                    </p>
+                    {s.description ? <p className="whitespace-pre-wrap text-zinc-700">{s.description}</p> : null}
+                    <dl className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2">
+                      {details.map(([label, value]) => (
+                        <div key={label}>
+                          <dt className="text-[11px] text-zinc-500">{label}</dt>
+                          <dd>{value}</dd>
                         </div>
-                      </td>
-                      <td className={`${td} whitespace-nowrap`}>{fmtDate(s.orderDate)}</td>
-                      <td className={`${td} whitespace-nowrap`}>{fmtDate(s.submissionDate)}</td>
-                      <td className={td}>{s.registeredBy?.username || '—'}</td>
-                      <td className={`${td} whitespace-nowrap`}>{fmtDate(s.createdAt)}</td>
-                      <td className={`${td} min-w-[220px]`}>
-                        {s.tackpack ? (
-                          <div className="space-y-1">
-                            <a
-                              href={`${API_URL}${s.tackpack.path}`}
-                              className="inline-flex items-center gap-1.5 font-medium text-teal-800 hover:underline"
-                            >
-                              <FileDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                              {s.tackpack.fileName}
-                            </a>
-                            <p className="text-[11px] text-zinc-500">
-                              {fmtSize(s.tackpack.size)} · {fmtDate(s.tackpack.uploadedAt)}
-                              {s.tackpack.uploadedBy ? ` · by ${s.tackpack.uploadedBy}` : ''}
-                              {s.tackpack.version > 1 ? ` · v${s.tackpack.version}` : ''}
-                            </p>
-                            <div className="flex flex-wrap gap-1.5">
-                              <button type="button" onClick={() => setTackpackFor(s)} className={btnSmall}>
-                                Replace
-                              </button>
-                              <button type="button" onClick={() => removeTackpack(s)} className={btnSmallDanger}>
-                                Remove
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <button type="button" onClick={() => setTackpackFor(s)} className={btnSmall}>
-                            <span className="inline-flex items-center gap-1.5">
-                              <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Upload
-                            </span>
-                          </button>
-                        )}
-                      </td>
-                      <td className={`${td} min-w-[170px]`}>
-                        <span
-                          className={`inline-block whitespace-nowrap rounded-md border px-1.5 py-0.5 text-xs font-medium ${
-                            tackpackChanged(s)
-                              ? 'border-amber-300 bg-amber-50 text-amber-800'
-                              : s.cad?.status === 'Sent'
-                                ? 'border-teal-300 bg-teal-50 text-teal-800'
-                                : 'border-zinc-300 bg-zinc-50 text-zinc-600'
-                          }`}
-                        >
-                          {tackpackChanged(s) ? 'Tackpack changed' : s.cad?.status === 'Sent' ? 'Sent to CAD' : 'New R&D Style'}
+                      ))}
+                    </dl>
+                    <div className="flex flex-wrap gap-1">
+                      {(s.sizes || []).map((z, i) => (
+                        <span key={`${z.size}-${i}`} className="rounded-md border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 text-xs">
+                          {z.size} <span className="text-teal-800">×{z.qty}</span>
                         </span>
-                        <p className="mt-1 text-[11px] text-zinc-500">
-                          {tackpackChanged(s)
-                            ? `New Tackpack ${fmtDate(s.tackpack.uploadedAt)}${s.tackpack.uploadedBy ? ` by ${s.tackpack.uploadedBy}` : ''}. Send again to update CAD.`
-                            : s.cad?.status === 'Sent'
-                              ? `Sent ${fmtDate(s.cad.sentAt)}`
-                              : 'Not sent yet'}
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 grow basis-64 space-y-2 xl:grow-0">
+                    {s.tackpack ? (
+                      <div>
+                        <a href={`${API_URL}${s.tackpack.path}`} className="inline-flex items-center gap-1.5 font-medium text-teal-800 hover:underline">
+                          <FileDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          {s.tackpack.fileName}
+                        </a>
+                        <p className="text-[11px] text-zinc-500">
+                          {fmtSize(s.tackpack.size)} · {fmtDate(s.tackpack.uploadedAt)}
+                          {s.tackpack.uploadedBy ? ` · by ${s.tackpack.uploadedBy}` : ''}
+                          {s.tackpack.version > 1 ? ` · v${s.tackpack.version}` : ''}
                         </p>
-                        <button
-                          type="button"
-                          onClick={() => sendToCad(s)}
-                          disabled={sendingId === s.id}
-                          className={`${btnSmall} mt-1`}
-                          title={s.cad?.status === 'Sent' ? 'Sending again updates the same CAD record, no duplicate is made' : 'Send this style and its Tackpack to CAD'}
-                        >
-                          <span className="inline-flex items-center gap-1.5">
-                            {sendingId === s.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                            ) : (
-                              <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                            )}
-                            {sendingId === s.id ? 'Sending…' : s.cad?.status === 'Sent' ? 'Send again' : 'Send to CAD'}
-                          </span>
+                      </div>
+                    ) : null}
+                    <p className={`text-xs font-medium ${changed ? 'text-amber-800' : sent ? 'text-teal-800' : 'text-zinc-500'}`}>
+                      {changed ? 'Tackpack changed. Send again to update CAD.' : sent ? `Sent to CAD ${fmtDate(s.cad.sentAt)}` : 'Not sent to CAD yet'}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button type="button" onClick={() => setTackpackFor(s)} className={btnSmall}>
+                        {s.tackpack ? 'Replace Tackpack' : 'Upload Tackpack'}
+                      </button>
+                      {s.tackpack ? (
+                        <button type="button" onClick={() => removeTackpack(s)} className={btnSmallDanger}>Remove Tackpack</button>
+                      ) : null}
+                      <button type="button" onClick={() => sendToCad(s)} disabled={sendingId === s.id} className={btnSmall}>
+                        <span className="inline-flex items-center gap-1.5">
+                          {sendingId === s.id ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Send className="h-3.5 w-3.5" aria-hidden="true" />}
+                          {sendingId === s.id ? 'Sending…' : sent ? 'Send again' : 'Send to CAD'}
+                        </span>
+                      </button>
+                      {canEdit(s) ? (
+                        <button type="button" onClick={() => openEdit(s)} className={btnSmall}>
+                          <span className="inline-flex items-center gap-1.5"><Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit</span>
                         </button>
-                      </td>
-                      <td className={td}>
-                        <div className="flex min-w-[230px] flex-wrap gap-1.5">
-                          {canEdit(s) ? (
-                            <button type="button" onClick={() => openEdit(s)} aria-label={`Edit style ${s.styleNo} ${s.modelCode}`} className={btnSmall}>
-                              <span className="inline-flex items-center gap-1.5">
-                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
-                              </span>
-                            </button>
-                          ) : null}
-                          <Link href={bomHref(s)} className={btnSmall} aria-label={`Open BOM of style ${s.styleNo} ${s.modelCode}`}>
-                            BOM{hasBom ? ` (${s.bomRows})` : ''}
-                          </Link>
-                          {s.poCount > 0 ? (
-                            <Link href={poHref(s)} className={btnSmall} aria-label={`Open purchase orders of style ${s.styleNo} ${s.modelCode}`}>
-                              PO ({s.poCount})
-                            </Link>
-                          ) : (
-                            <span className="inline-block cursor-not-allowed whitespace-nowrap rounded-md border border-zinc-200 px-2.5 py-1.5 text-xs text-zinc-400" title="No purchase order for this style yet">
-                              PO (0)
-                            </span>
-                          )}
-                          {canEdit(s) ? (
-                            <button
-                              type="button"
-                              onClick={() => removeStyle(s)}
-                              aria-label={`Delete style ${s.styleNo} ${s.modelCode}`}
-                              title={blocked ? 'Has a BOM or PO. Click to see why it cannot be deleted.' : 'Delete this style'}
-                              className={`${btnSmallDanger} ${blocked ? 'opacity-50' : ''}`}
-                            >
-                              <span className="inline-flex items-center gap-1.5">
-                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Delete
-                              </span>
-                            </button>
-                          ) : null}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                      ) : null}
+                      <Link href={bomHref(s)} className={btnSmall}>BOM{hasBom ? ` (${s.bomRows})` : ''}</Link>
+                      {s.poCount > 0 ? (
+                        <Link href={poHref(s)} className={btnSmall}>PO ({s.poCount})</Link>
+                      ) : (
+                        <span className={`${btnSmall} cursor-not-allowed opacity-50`} title="No purchase order for this style yet">PO (0)</span>
+                      )}
+                      {canEdit(s) ? (
+                        <button type="button" onClick={() => removeStyle(s)} className={`${btnSmallDanger} ${deleteBlock(s) ? 'opacity-50' : ''}`}>
+                          <span className="inline-flex items-center gap-1.5"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /> Delete</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </section>
 
       {tackpackFor ? (

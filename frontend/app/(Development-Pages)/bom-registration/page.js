@@ -54,6 +54,12 @@ const ACTION_W = 32;
 
 const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
+// Keep only digits and one decimal point.
+const decimalOnly = (v) => {
+  const s = String(v).replace(/[^0-9.]/g, '');
+  const i = s.indexOf('.');
+  return i < 0 ? s : s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, '');
+};
 
 // rowId is added by the server when the BOM is saved. gmtsModel (shown as "Model") is always the style's model code.
 const emptyRow = (category, modelCode) => ({
@@ -720,11 +726,12 @@ function BomRegistration({ user }) {
                                       );
                                     }
                                     const num = c.type === 'number';
+                                    const isConsumption = c.key === 'consumption';
                                     const common = {
                                       'data-cell': `${ci}-${r}-${k}`,
                                       'aria-label': `${c.label} ${cat} row ${r + 1}`,
                                       value: row[c.key] ?? '',
-                                      onChange: (e) => setCell(i, c.key, e.target.value),
+                                      onChange: (e) => setCell(i, c.key, isConsumption ? decimalOnly(e.target.value) : e.target.value),
                                       onKeyDown: (e) => onKey(e, ci, r, k),
                                       onFocus: () => setAct(`${ci}-${r}-${k}`),
                                       // supplier and unit are frozen once the material is on a PO
@@ -739,7 +746,7 @@ function BomRegistration({ user }) {
                                             {c.options.map((o) => <option key={o}>{o}</option>)}
                                           </select>
                                         ) : (
-                                          <input {...common} type={num ? 'number' : 'text'} min={num ? 0 : undefined} max={num ? c.max : undefined} step={num ? 'any' : undefined} onPaste={(e) => onPaste(e, cat, r, k)} />
+                                          <input {...common} type={isConsumption || !num ? 'text' : 'number'} inputMode={isConsumption ? 'decimal' : undefined} min={!isConsumption && num ? 0 : undefined} max={num ? c.max : undefined} step={!isConsumption && num ? 'any' : undefined} onPaste={(e) => onPaste(e, cat, r, k)} />
                                         )}
                                         {canEdit && act === `${ci}-${r}-${k}` ? (
                                           <span onPointerDown={(e) => startFill(e, ci, cat, r, k)} title="Drag down to fill" className="absolute -bottom-0.5 -right-0.5 z-10 h-2 w-2 cursor-crosshair bg-teal-700" />

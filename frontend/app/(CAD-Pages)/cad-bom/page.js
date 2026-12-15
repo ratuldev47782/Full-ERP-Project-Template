@@ -33,6 +33,13 @@ const priceOf = (row, qty) => (Number(row.unitPrice) || 0) * (Number(row.consump
 
 const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
 
+// Consumption accepts digits and one decimal point only.
+const decimalOnly = (v) => {
+  const s = String(v).replace(/[^0-9.]/g, '');
+  const i = s.indexOf('.');
+  return i < 0 ? s : s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, '');
+};
+
 /** Required Qty = Consumption x BOM qty x (1 + Wastage % / 100). */
 const requiredOf = (row, qty) => round3((Number(row.consumption) || 0) * qty * (1 + (Number(row.wastage) || 0) / 100));
 
@@ -407,11 +414,10 @@ function CadBom({ user }) {
                               ))}
                               <td className={`${td} ${Number(row.consumption) > 0 ? '' : 'bg-amber-50'}`}>
                                 <input
-                                  type="number"
-                                  min={0}
-                                  step="any"
+                                  type="text"
+                                  inputMode="decimal"
                                   value={row.consumption ?? ''}
-                                  onChange={(e) => setConsumption(i, e.target.value)}
+                                  onChange={(e) => setConsumption(i, decimalOnly(e.target.value))}
                                   placeholder="0"
                                   aria-label={`Consumption of ${row.materialName}`}
                                   className={`${cell} text-right tabular-nums`}
