@@ -322,7 +322,7 @@ function Tracking({ user }) {
       <h2 className="text-lg font-semibold">Development Order Tracking</h2>
       <p className="text-xs text-zinc-500">
         Full BOM with purchase orders, shipments and receiving. Stock and PO quantities are managed on{' '}
-        <Link href="/puechase-order" className="text-teal-800 hover:underline">Material Purchase Orders</Link>.
+        <Link href="/purchase-order" className="text-teal-800 hover:underline">Material Purchase Orders</Link>.
       </p>
 
       {/* Search */}

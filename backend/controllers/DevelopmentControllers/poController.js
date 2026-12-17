@@ -203,7 +203,7 @@ async function listMaterials(req, res, next) {
 
 async function listPos(req, res, next) {
   try {
-    const pos = await PurchaseOrder.find().sort({ createdAt: -1 }).lean();
+    const pos = await PurchaseOrder.find({ orderType: { $ne: 'Bulk' } }).sort({ createdAt: -1 }).lean();
     res.json({ pos: pos.map(toClient) });
   } catch (error) {
     next(error);

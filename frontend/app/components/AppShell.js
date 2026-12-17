@@ -8,7 +8,6 @@ import { ClipboardList, Download, FlaskConical, Home, Loader2, LogOut, Menu, Pan
 /* The font is applied once in app/layout.js, so it is not repeated here. */
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
-<ArrowDownUp />
 
 // Must match ADMIN_ROLES in backend/controllers/userControllers/userController.js
 export const ADMIN_ROLES = ['Admin'];
@@ -33,6 +32,12 @@ const DEVELOPMENT_LINKS = [
 const SALES_LINKS = [
   { href: '/sales-style-list', label: 'Style List', icon: Tag },
   { href: '/booking-bom', label: 'Booking / BOM', icon: ClipboardList },
+];
+
+// MC pages: bulk material purchasing.
+const MC_LINKS = [
+  { href: '/mc-purchase-order', label: 'MC Purchase Orders', icon: ArrowDownUp },
+  { href: '/mc-order-tracking', label: 'MC Order Tracking', icon: ClipboardList },
 ];
 
 // CAD pages: the Tackpacks that R&D sent, then the BOMs Sales sent with "CAD Proceed".
@@ -168,6 +173,13 @@ function Sidebar({ user, isAdmin, onSignOut, signingOut, collapsed, onToggle, op
               Sales Pages
             </p>
             {SALES_LINKS.map(renderLink)}
+          </nav>
+
+          <nav className="mt-4 space-y-1 border-t border-zinc-200 pt-3" aria-labelledby="mc-pages-label">
+            <p id="mc-pages-label" className={`px-3 pb-1 text-xs font-medium text-zinc-500 ${hideWhenCollapsed}`}>
+              MC Pages
+            </p>
+            {MC_LINKS.map(renderLink)}
           </nav>
 
           <nav className="mt-4 space-y-1 border-t border-zinc-200 pt-3" aria-labelledby="cad-pages-label">

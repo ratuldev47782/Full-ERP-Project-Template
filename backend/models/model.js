@@ -408,6 +408,7 @@ const shipmentSchema = new Schema(
 
 const purchaseOrderSchema = new Schema(
   {
+    orderType: { type: String, enum: ['Development', 'Bulk'], default: 'Development' },
     poNo: { type: String, required: true, unique: true, trim: true, maxlength: 30 },
     customer: { type: String, required: true, trim: true, maxlength: 80 },
     supplier: { type: String, required: true, trim: true, maxlength: 120 },
@@ -506,6 +507,7 @@ const salesStyleSchema = new Schema(
     sizes: { type: [sizeSchema], default: [] },
     image: { type: String, default: null },
     boms: { type: [salesBomSchema], default: [] },
+    bulkStock: { type: Map, of: Number, default: {} }, // rowId -> stock qty for bulk POs
   },
   {
     timestamps: { createdAt: 'createdAt', updatedAt: false },

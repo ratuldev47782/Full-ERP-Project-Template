@@ -93,7 +93,7 @@ async function usageOf(styleNo, modelCode, season) {
   const key = { styleNo: norm(styleNo), modelCode: norm(modelCode), season: norm(season) };
   const [bom, poNos] = await Promise.all([
     DevelopmentBom.findOne(key).select('rows.rowId').lean(),
-    PurchaseOrder.distinct('poNo', { lines: { $elemMatch: key } }),
+    PurchaseOrder.distinct('poNo', { orderType: { $ne: 'Bulk' }, lines: { $elemMatch: key } }),
   ]);
   return { hasBom: Boolean(bom), bomRows: bom ? bom.rows.length : 0, poNos: poNos.sort() };
 }

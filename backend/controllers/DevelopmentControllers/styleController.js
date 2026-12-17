@@ -103,6 +103,7 @@ async function listStyles(req, res, next) {
         { $project: { styleNo: 1, modelCode: 1, season: 1, n: { $size: { $ifNull: ['$rows', []] } } } },
       ]),
       PurchaseOrder.aggregate([
+        { $match: { orderType: { $ne: 'Bulk' } } },
         { $unwind: '$lines' },
         {
           $group: {

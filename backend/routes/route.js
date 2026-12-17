@@ -111,4 +111,22 @@ router.put('/cad/boms/:bomId', authMiddleware, cadController.saveConsumption);
 // Proceed to Sales: status 'CAD' -> 'Sales Review'.
 router.patch('/cad/boms/:bomId/proceed', authMiddleware, cadController.proceedToSales);
 
+const bulkPo = require('../controllers/McControllers/bulkPoController');
+const bulkTracking = require('../controllers/McControllers/bulkTrackingController');
+// ---- MC: bulk Purchase Orders and Order Tracking ----
+router.get('/bulk/po/customers', authMiddleware, bulkPo.listCustomers);
+router.get('/bulk/po/suppliers', authMiddleware, bulkPo.listSuppliers);
+router.get('/bulk/po/seasons', authMiddleware, bulkPo.listSeasons);
+router.get('/bulk/po/materials', authMiddleware, bulkPo.listMaterials);
+router.get('/bulk/po', authMiddleware, bulkPo.listPos);
+router.post('/bulk/po', authMiddleware, bulkPo.createPo);
+router.post('/bulk/po/stock', authMiddleware, bulkPo.saveStock);
+router.patch('/bulk/po/:id/line', authMiddleware, bulkPo.updatePoLine);
+router.patch('/bulk/po/:id/cancel', authMiddleware, bulkPo.cancelPo);
+router.delete('/bulk/po/:id', authMiddleware, bulkPo.deletePo);
+router.get('/bulk/tracking/boms', authMiddleware, bulkTracking.listTrackingBoms);
+router.get('/bulk/tracking', authMiddleware, bulkTracking.getTracking);
+router.put('/bulk/tracking/shipment', authMiddleware, bulkTracking.saveShipment);
+router.delete('/bulk/tracking/shipment/:poId/:shipmentId', authMiddleware, bulkTracking.deleteShipment);
+
 module.exports = router;
