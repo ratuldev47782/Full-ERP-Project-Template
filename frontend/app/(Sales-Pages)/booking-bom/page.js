@@ -66,6 +66,11 @@ const STATUS_CLS = {
 const lastUpdate = (b) => b.cadCompletedAt || b.sentToCadAt || null;
 
 const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
+const decimalOnly = (v) => {
+  const s = String(v).replace(/[^0-9.]/g, '');
+  const i = s.indexOf('.');
+  return i < 0 ? s : s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, '');
+};
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
 const fmtMoney = (n) => `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-') : '—');
@@ -74,13 +79,15 @@ const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
 
 const emptyRow = (category) => ({
   category,
-  ...Object.fromEntries(COLS.filter((c) => !c.auto).map((c) => [c.key, c.type === 'number' || c.ro ? 0 : ''])),
+  ...Object.fromEntries(COLS.filter((c) => !c.auto).map((c) => [c.key, (c.key === 'wastage' || c.key === 'consumption') ? '' : (c.type === 'number' || c.ro ? 0 : '')])),
   unitPrice: 0,
 });
 
 /** Total Price = Unit Price x (consumption x BOM qty). Before CAD enters the consumption: Unit Price x BOM qty. */
 const priceOf = (row, bomQty) => {
-  const units = Number(row.consumption) > 0 ? Number(row.consumption) * bomQty : bomQty;
+  const consumption = Number(row.consumption) || 0;
+  const wastage = Number(row.wastage) || 0;
+  const units = consumption > 0 ? consumption * bomQty * (1 + wastage / 100) : bomQty;
   return (Number(row.unitPrice) || 0) * units;
 };
 
@@ -347,6 +354,8 @@ function BookingBom({ user }) {
       (!lq || [b.bomNo, s.styleNo, s.modelCode, s.customer, s.season, s.colorName].some((v) => (v || '').toLowerCase().includes(lq)))
   );
   const bomQty = Number(bom?.qty) || 0;
+  const isFirstBom = Boolean(style && bom && style.boms.length > 0 && style.boms[0].bomId === bom.bomId);
+  const consumptionEditable = Boolean(canEdit && !isFirstBom);
 
   // Required Qty = Consumption x BOM qty x (1 + Wastage % / 100). Updates while typing.
   const requiredOf = (row) => round3((Number(row.consumption) || 0) * bomQty * (1 + (Number(row.wastage) || 0) / 100));
@@ -520,7 +529,11 @@ function BookingBom({ user }) {
             return;
           }
           const col = COLS[c + dc];
-          if (!col || col.auto || col.ro) return;
+          if (!col || col.auto || (col.ro && !(col.key === 'consumption' && !isFirstBom))) return;
+          if (col.key === 'consumption') {
+            next[gi].consumption = decimalOnly(v);
+            return;
+          }
           next[gi][col.key] = col.type === 'number' ? Number(v) || 0 : col.type === 'select' ? col.options.find((o) => o.toLowerCase() === v.toLowerCase()) || '' : v;
         });
       });
@@ -560,7 +573,7 @@ function BookingBom({ user }) {
     setMessage(null);
     try {
       const sorted = rows
-        .map((r) => ({ ...r, wastage: Number(r.wastage) || 0, unitPrice: Number(r.unitPrice) || 0 }))
+        .map((r) => ({ ...r, wastage: Number(r.wastage) || 0, consumption: r.consumption === '' ? 0 : Number(r.consumption) || 0, unitPrice: Number(r.unitPrice) || 0 }))
         .sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category));
       const res = await fetch(`${API}/sales/boms/${bom.bomId}`, {
         method: 'PUT',
@@ -632,7 +645,7 @@ function BookingBom({ user }) {
       if (!res.ok) throw new Error(data.error || data.message || 'Could not create the BOM.');
       setStyles((prev) => prev.map((s) => (s.id === style.id ? { ...s, boms: [...s.boms, data.bom] } : s)));
       setBomId(data.bom.bomId);
-      loadRows(null);
+      loadRows(data.bom);
       setDirty(false);
       setNewQty('');
       setNewBom(false);
@@ -707,8 +720,8 @@ function BookingBom({ user }) {
         articleCode: r.articleCode,
         materialColorName: r.materialColorName,
         cuttableWidth: r.cuttableWidth,
-        consumption: 0, // the CAD team enters the consumption
-        wastage: r.wastage,
+        consumption: '', // the CAD team enters the consumption on the first BOM; editable on later BOMs
+        wastage: r.wastage === 0 ? '' : r.wastage,
         size: r.size,
         unit: r.unit,
         supplier: r.supplier,
@@ -1042,10 +1055,32 @@ function BookingBom({ user }) {
                                           </td>
                                         );
                                       }
-                                      if (c.ro) {
+                                      if (c.ro && !(c.key === 'consumption' && consumptionEditable)) {
                                         return (
                                           <td key={c.key} className={roCell} title="Entered by the CAD team">
                                             {Number(row[c.key]) > 0 ? fmtQty(row[c.key]) : <span className="text-zinc-400">—</span>}
+                                          </td>
+                                        );
+                                      }
+                                      if (c.key === 'consumption' && consumptionEditable) {
+                                        return (
+                                          <td key={c.key} className={`${td} relative`}>
+                                            <input
+                                              data-cell={`${ci}-${r}-${k}`}
+                                              type="text"
+                                              inputMode="decimal"
+                                              value={row.consumption === 0 ? '' : (row.consumption ?? '')}
+                                              onChange={(e) => setCell(i, 'consumption', decimalOnly(e.target.value))}
+                                              onKeyDown={(e) => onKey(e, ci, r, k)}
+                                              onFocus={() => setAct(`${ci}-${r}-${k}`)}
+                                              onPaste={(e) => onPaste(e, cat, r, k)}
+                                              disabled={!canEdit}
+                                              aria-label={`Consumption ${cat} row ${r + 1}`}
+                                              className={`${cell} text-right tabular-nums`}
+                                            />
+                                            {canEdit && act === `${ci}-${r}-${k}` ? (
+                                              <span onPointerDown={(e) => startFill(e, ci, cat, r, k)} title="Drag down to fill" className="absolute -bottom-0.5 -right-0.5 z-10 h-2 w-2 cursor-crosshair bg-teal-700" />
+                                            ) : null}
                                           </td>
                                         );
                                       }
@@ -1053,7 +1088,7 @@ function BookingBom({ user }) {
                                       const common = {
                                         'data-cell': `${ci}-${r}-${k}`,
                                         'aria-label': `${c.label} ${cat} row ${r + 1}`,
-                                        value: row[c.key] ?? '',
+                                        value: (c.key === 'wastage' && (row[c.key] === 0 || row[c.key] === '0')) ? '' : (row[c.key] ?? ''),
                                         onChange: (e) => setCell(i, c.key, e.target.value),
                                         onKeyDown: (e) => onKey(e, ci, r, k),
                                         onFocus: () => setAct(`${ci}-${r}-${k}`),

@@ -15,12 +15,12 @@ const btn = `rounded-md border px-2.5 py-1 text-xs font-medium disabled:opacity-
 const btnSecondary = `${btn} border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50`;
 const btnDanger = `${btn} border-red-300 bg-white text-red-700 hover:bg-red-50`;
 const btnPrimary = `${btn} border-teal-800 bg-teal-800 text-white hover:bg-teal-900`;
-const th = 'border border-zinc-300 bg-zinc-100 px-1.5 py-1 text-center align-bottom text-[10px] font-medium leading-tight text-zinc-600';
+const th = 'border border-zinc-300 bg-zinc-100 px-1.5 py-1 text-center align-bottom text-[10px] font-bold leading-tight text-zinc-800';
 const td = 'border border-zinc-300 px-1.5 py-0.5 align-top text-[11px]';
 const num = `${td} text-right tabular-nums`;
-// header-block fields of a shipment column
-const hIn = 'mt-0.5 block h-6 w-full rounded border border-zinc-300 bg-white px-1 text-[11px] text-zinc-900 outline-none focus:border-teal-700 focus:ring-1 focus:ring-teal-700/30 disabled:bg-zinc-50 disabled:text-zinc-500';
-const qtyIn = 'block h-6 w-full rounded border border-transparent bg-transparent px-1 text-right text-[11px] tabular-nums outline-none focus:border-teal-700 focus:bg-teal-50';
+// header-block fields of a shipment column (compact)
+const hIn = 'block h-5 w-full min-w-0 rounded border border-zinc-300 bg-white px-0.5 text-[10px] font-normal text-zinc-900 outline-none focus:border-teal-700 focus:ring-1 focus:ring-teal-700/30 disabled:bg-zinc-50 disabled:text-zinc-500';
+const qtyIn = 'block h-5 w-full rounded border border-transparent bg-transparent px-1 text-right text-[11px] tabular-nums outline-none focus:border-teal-700 focus:bg-teal-50';
 // Excel row 13: the five sections of the sheet
 const BANDS = [
   'bg-zinc-200 text-zinc-800', // 1. Material
@@ -43,8 +43,8 @@ const W_STOCK = [90]; // Stock Qty (own column), entered on Material Purchase Or
 const W_PONO = 120; // one column per PO number
 const W_PO = [90, 100, 100]; // PO qty, Remaining, PO value
 const W_RES = [100, 110, 100, 100, 100, 130]; // Total received, Last in-house, Balance, In hand, Gmts possible, Status
-const W_SHIP = 190;
-const W_ADD = 120;
+const W_SHIP = 150;
+const W_ADD = 90;
 
 const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
@@ -66,10 +66,11 @@ const STATUS_HELP = {
   'From Stock': 'Fully covered by stock, nothing to order',
 };
 
-function HF({ label, children }) {
+// label on the left, field on the right, so the shipment header stays short
+function HF({ label, title, children }) {
   return (
-    <label className="mt-1 block text-left text-[10px] font-medium text-zinc-500">
-      {label}
+    <label title={title} className="mt-0.5 grid grid-cols-[38px_minmax(0,1fr)] items-center gap-1 text-left text-[9px] font-bold leading-tight text-zinc-700">
+      <span>{label}</span>
       {children}
     </label>
   );
@@ -456,60 +457,62 @@ function Tracking({ user }) {
                       const dirty = s.isNew || Boolean(drafts[sid]);
                       const poLocked = !s.isNew;
                       return (
-                        <th key={sid} className={`border border-zinc-300 p-1.5 text-left align-top font-normal ${dirty ? 'bg-amber-50' : 'bg-teal-50'}`}>
+                        <th key={sid} className={`border border-zinc-300 p-1 text-left align-top font-normal ${dirty ? 'bg-amber-50' : 'bg-teal-50'}`}>
                           <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-semibold text-teal-900">Shipment {s.no}</span>
-                            <span className="truncate text-[10px] text-zinc-500">{h.poId ? data.pos.find((p) => p.poId === h.poId)?.poNo : ''}</span>
+                            <span className="whitespace-nowrap text-[11px] font-bold text-teal-900">Shipment {s.no}</span>
+                            <span className="truncate text-[9px] font-bold text-zinc-600">{h.poId ? data.pos.find((p) => p.poId === h.poId)?.poNo : ''}</span>
                           </div>
-                          <HF label="Invoice No · PO">
-                            <select value={h.poId || ''} onChange={(e) => setHead(sid, 'poId', e.target.value)} disabled={poLocked} className={hIn}>
-                              <option value="">Select PO</option>
-                              {data.pos.map((p) => <option key={p.poId} value={p.poId}>{p.poNo} · {p.supplier}</option>)}
-                            </select>
-                            <input value={h.invoiceNo || ''} onChange={(e) => setHead(sid, 'invoiceNo', e.target.value)} placeholder="Invoice no" className={hIn} />
+                          <HF label="Invoice / PO">
+                            <div className="min-w-0 space-y-0.5">
+                              <select value={h.poId || ''} onChange={(e) => setHead(sid, 'poId', e.target.value)} disabled={poLocked} aria-label="PO" className={hIn}>
+                                <option value="">Select PO</option>
+                                {data.pos.map((p) => <option key={p.poId} value={p.poId}>{p.poNo} · {p.supplier}</option>)}
+                              </select>
+                              <input value={h.invoiceNo || ''} onChange={(e) => setHead(sid, 'invoiceNo', e.target.value)} aria-label="Invoice no" placeholder="Invoice no" className={hIn} />
+                            </div>
                           </HF>
-                          <HF label="Type (how it came)">
+                          <HF label="Type" title="How it came">
                             <select value={h.shipType || ''} onChange={(e) => setHead(sid, 'shipType', e.target.value)} className={hIn}>
                               <option value="" />
                               {SHIP_TYPES.map((t) => <option key={t}>{t}</option>)}
                             </select>
                           </HF>
-                          <HF label="Port (from where)">
+                          <HF label="Port" title="From where">
                             <input list="ports" value={h.port || ''} onChange={(e) => setHead(sid, 'port', e.target.value)} className={hIn} />
                           </HF>
-                          <HF label="BL / AWB No">
+                          <HF label="BL / AWB" title="BL / AWB No">
                             <input value={h.blNo || ''} onChange={(e) => setHead(sid, 'blNo', e.target.value)} className={hIn} />
                           </HF>
-                          <HF label="PKG (packets / rolls)">
+                          <HF label="PKG" title="Packets / rolls">
                             <input value={h.pkg || ''} onChange={(e) => setHead(sid, 'pkg', e.target.value)} placeholder="e.g. 40 Rolls" className={hIn} />
                           </HF>
-                          <HF label="ATD (actual departure)">
+                          <HF label="ATD" title="Actual departure">
                             <input type="date" value={toInput(h.atd)} onChange={(e) => setHead(sid, 'atd', e.target.value)} className={`${hIn} tabular-nums`} />
                           </HF>
-                          <HF label="ETA (expected arrival)">
+                          <HF label="ETA" title="Expected arrival">
                             <input type="date" min={toInput(h.atd) || undefined} value={toInput(h.eta)} onChange={(e) => setHead(sid, 'eta', e.target.value)} className={`${hIn} tabular-nums`} />
                           </HF>
-                          <HF label="In Date (arrived at factory)">
+                          <HF label="In Date" title="Arrived at factory">
                             <input type="date" min={toInput(h.atd) || undefined} value={toInput(h.inDate)} onChange={(e) => setHead(sid, 'inDate', e.target.value)} className={`${hIn} tabular-nums`} />
                           </HF>
-                          {s.otherQty > 0 ? <p className="mt-1 text-[10px] text-zinc-500">+{fmtQty(s.otherQty)} for other styles</p> : null}
-                          <div className="mt-1.5 flex gap-1">
-                            <button type="button" onClick={() => saveShip(s)} disabled={!dirty || busy === sid} className={`${btnPrimary} flex-1`}>
+                          {s.otherQty > 0 ? <p className="mt-0.5 text-[9px] text-zinc-500">+{fmtQty(s.otherQty)} for other styles</p> : null}
+                          <div className="mt-1 flex gap-1">
+                            <button type="button" onClick={() => saveShip(s)} disabled={!dirty || busy === sid} className={`${btnPrimary} flex-1 !py-0.5 !text-[10px] !font-bold`}>
                               <span className="inline-flex items-center gap-1">
                                 {busy === sid ? <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Save className="h-3 w-3" aria-hidden="true" />}
                                 Save
                               </span>
                             </button>
-                            <button type="button" onClick={() => removeShip(s)} disabled={busy === sid} aria-label={s.isNew ? `Discard shipment ${s.no}` : `Delete shipment ${s.no}`} className={btnDanger}>
+                            <button type="button" onClick={() => removeShip(s)} disabled={busy === sid} aria-label={s.isNew ? `Discard shipment ${s.no}` : `Delete shipment ${s.no}`} className={`${btnDanger} !px-1.5 !py-0.5`}>
                               {s.isNew ? <X className="h-3 w-3" aria-hidden="true" /> : <Trash2 className="h-3 w-3" aria-hidden="true" />}
                             </button>
                           </div>
                         </th>
                       );
                     })}
-                    <th className="border border-zinc-300 bg-teal-50 p-1.5 align-top">
-                      <button type="button" onClick={addShipment} disabled={data.pos.length === 0} className={`${btnSecondary} w-full`}>
-                        <span className="inline-flex items-center gap-1"><Plus className="h-3 w-3" aria-hidden="true" /> Shipment</span>
+                    <th className="border border-zinc-300 bg-teal-50 p-1 align-top">
+                      <button type="button" onClick={addShipment} disabled={data.pos.length === 0} className={`${btnSecondary} w-full !px-1 !py-0.5 !text-[10px] !font-bold`}>
+                        <span className="inline-flex items-center gap-0.5"><Plus className="h-3 w-3" aria-hidden="true" /> Shipment</span>
                       </button>
                     </th>
 

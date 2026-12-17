@@ -37,6 +37,7 @@ const { norm, round3, orderedByRow } = require('../DevelopmentControllers/requir
 
 const ROW_FIELDS = [
   'category',
+  'consumption',
   'materialName',
   'materialModelCode',
   'materialDescription',
@@ -53,8 +54,10 @@ const ROW_FIELDS = [
 
 const CATEGORIES = ['Fabric', 'Accessories', 'Print & Embroidery', 'Packing', 'Others'];
 
-const money = (unitPrice, consumption, qty) => {
-  const units = Number(consumption) > 0 ? Number(consumption) * Number(qty) : Number(qty);
+const money = (unitPrice, consumption, wastage, qty) => {
+  const c = Number(consumption) || 0;
+  const w = Number(wastage) || 0;
+  const units = c > 0 ? c * Number(qty) * (1 + w / 100) : Number(qty);
   return round3((Number(unitPrice) || 0) * units);
 };
 
@@ -75,7 +78,7 @@ function toBom(b, ordered = new Map()) {
       requiredQty,
       orderedQty,
       remainingQty: round3(requiredQty - orderedQty),
-      totalPrice: money(unitPrice, consumption, qty),
+      totalPrice: money(unitPrice, consumption, wastage, qty),
     };
   });
 
@@ -192,18 +195,30 @@ async function createBom(req, res, next) {
     const style = await SalesStyle.findById(styleId);
     if (!style) throw new HttpError(404, 'Style not found.');
 
-    // The first BOM defaults to the Total order qty / CPT booked qty of the style.
+        // The first BOM defaults to the Total order qty / CPT booked qty of the style.
     const rawQty = req.body.qty === '' || req.body.qty === null || req.body.qty === undefined
       ? (style.boms.length === 0 ? style.totalOrderQty : undefined)
       : req.body.qty;
     const qty = Number(rawQty);
     if (!Number.isFinite(qty) || qty < 1) throw new HttpError(400, 'BOM quantity must be at least 1.');
 
+    // Material info is copied from the previous BOM of this style (if any),
+    // so the next BOM does not have to be entered again. Consumption is copied too.
+    let copiedRows = [];
+    if (style.boms.length > 0) {
+      const prev = style.boms[style.boms.length - 1];
+      const plainPrev = typeof prev.toObject === 'function' ? prev.toObject() : prev;
+      copiedRows = (plainPrev.rows || []).map((r) => {
+        const { _id, ...rest } = (typeof r.toObject === 'function' ? r.toObject() : r);
+        return { ...rest, rowId: crypto.randomUUID() };
+      });
+    }
+
     style.boms.push({
       bomNo: nextBomNo(style),
       qty: Math.round(qty),
       status: 'Sales',
-      rows: [],
+      rows: copiedRows,
       registeredBy: { userId: req.currentUser._id, username: req.currentUser.username },
     });
     await style.save();
@@ -216,7 +231,7 @@ async function createBom(req, res, next) {
 }
 
 /** Reads and checks the material rows sent by the browser. Keeps the CAD consumption of known rows. */
-function readRows(body, oldRows) {
+function readRows(body, oldRows, allowConsumption = false) {
   if (!Array.isArray(body.rows)) throw new HttpError(400, 'Invalid BOM data.');
 
   const old = oldRows.map((r) => (typeof r.toObject === 'function' ? r.toObject() : r));
@@ -244,8 +259,14 @@ function readRows(body, oldRows) {
     clean.rowId = keep ? r.rowId : crypto.randomUUID();
     seen.add(clean.rowId);
 
-    // Consumption belongs to CAD. Sales cannot write it.
-    clean.consumption = keep ? Number(old.find((o) => o.rowId === r.rowId)?.consumption) || 0 : 0;
+    // Consumption belongs to CAD for the first BOM. Later BOMs let Sales enter it.
+    if (allowConsumption) {
+      const cons = Number(clean.consumption);
+      if (Number.isNaN(cons) || cons < 0) throw new HttpError(400, `Row ${i + 1}: consumption cannot be negative.`);
+      clean.consumption = cons || 0;
+    } else {
+      clean.consumption = keep ? Number(old.find((o) => o.rowId === r.rowId)?.consumption) || 0 : 0;
+    }
 
     return clean;
   });
@@ -260,7 +281,8 @@ async function saveBom(req, res, next) {
       throw new HttpError(409, 'This BOM is with CAD, so it cannot be edited. Wait until CAD sends it back.');
     }
 
-    bom.rows = readRows(req.body || {}, bom.rows);
+    const isFirstBom = style.boms.length > 0 && String(style.boms[0]._id) === String(bom._id);
+    bom.rows = readRows(req.body || {}, bom.rows, !isFirstBom);
     await style.save();
 
     res.json({ bom: await bomWithCalcs(bom) });
