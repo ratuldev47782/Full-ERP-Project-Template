@@ -18,15 +18,33 @@ const th = 'px-3 py-2.5 font-medium whitespace-nowrap';
 const td = 'px-3 py-2 align-top';
 const thead = 'sticky top-0 z-10 border-b border-zinc-300 bg-zinc-50 text-zinc-500';
 const labelCls = 'mb-0.5 block text-xs font-medium text-zinc-700';
+const cellInput = `${inputCls} text-right tabular-nums`;
 
 const API = `${API_URL}/api`;
+
+// Required before a PO can be saved.
+const SHIPPING_TERMS = ['EXW', 'FOB', 'CFR', 'CIF', 'CPT', 'C&F'];
+const PAYMENT_TERMS = ['BP', 'FOC', 'Cancel', 'LC 30', 'LC 45', 'LC 60', 'LC 90', 'LC Sight', 'SC 15', 'SC 30', 'SC 45', 'SC 60', 'SC 90', 'TT 120', 'TT 30', 'TT 60', 'TT 90', 'TT AD'];
+
+const EPS = 0.0005;
+const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
 const fmtDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-') : '—';
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
+const fmtMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
+// Keep only digits and one decimal point.
+const decimalOnly = (v) => {
+  const s = String(v).replace(/[^0-9.]/g, '');
+  const i = s.indexOf('.');
+  return i < 0 ? s : s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, '');
+};
 // A style record = style no + model code + season.
 const groupKey = (g) => `${g.styleNo}|${g.modelCode}|${g.season}`;
 const eq = (a, b) => String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
+// Need to Order = Required - Stock (never below 0). Remaining = Need - Ordered.
+const needOf = (required, stock) => round3(Math.max((Number(required) || 0) - (Number(stock) || 0), 0));
+const receivedOf = (po, rowId) => round3((po.shipments || []).reduce((n, s) => n + ((s.lines || []).find((l) => l.rowId === rowId)?.qty || 0), 0));
 
 /* ---------- every BOM field, shown the same way in the form and in expanded POs ---------- */
 // num: formatted as a quantity (null / undefined on older POs shows a dash).
@@ -87,7 +105,7 @@ function buildIndex(pos) {
   };
 
   pos.forEach((po) => {
-    const parts = [po.poNo, po.customer, po.supplier, po.status, po.registeredBy?.username];
+    const parts = [po.poNo, po.customer, po.supplier, po.status, po.shippingTerm, po.paymentTerms, po.registeredBy?.username];
     add('PO no', po.poNo, po.supplier);
     add('Buyer', po.customer);
     add('Supplier', po.supplier);
@@ -112,6 +130,8 @@ function PurchaseOrders({ user }) {
   // Any number of POs can be open at the same time.
   const [expanded, setExpanded] = useState({}); // poId -> true
   const [showCancelled, setShowCancelled] = useState(false); // cancelled POs are hidden unless ticked
+  const [lineEdits, setLineEdits] = useState({}); // `${poId}|${rowId}` -> qty text being edited
+  const [savingLine, setSavingLine] = useState(null);
 
   // Coming from the R&D Style List: only POs of this style record, its rows highlighted.
   const [styleFocus, setStyleFocus] = useState(null); // { styleNo, modelCode, season } | null
@@ -131,11 +151,16 @@ function PurchaseOrders({ user }) {
   const [groups, setGroups] = useState([]); // style + model + season groups with their material rows
   const [picked, setPicked] = useState({}); // groupKey -> true/false
   const [qtys, setQtys] = useState({}); // rowId -> order qty (string)
+  const [stocks, setStocks] = useState({}); // rowId -> stock qty (string)
+  const [prices, setPrices] = useState({}); // rowId -> unit price (string)
   const [matLoading, setMatLoading] = useState(false);
   const [seasons, setSeasons] = useState([]);
   const [season, setSeason] = useState('');
+  const [shippingTerm, setShippingTerm] = useState('');
+  const [paymentTerms, setPaymentTerms] = useState('');
   const [bomView, setBomView] = useState(null); // BOM group shown read-only
   const [saving, setSaving] = useState(false);
+  const [savingStock, setSavingStock] = useState(false);
 
   const call = useCallback(
     async (url, opts = {}) => {
@@ -276,6 +301,10 @@ function PurchaseOrders({ user }) {
     setGroups([]);
     setPicked({});
     setQtys({});
+    setStocks({});
+    setPrices({});
+    setShippingTerm('');
+    setPaymentTerms('');
     setBomView(null);
   };
 
@@ -285,15 +314,21 @@ function PurchaseOrders({ user }) {
     setShowForm(true);
   };
 
+  const clearMaterials = () => {
+    setGroups([]);
+    setPicked({});
+    setQtys({});
+    setStocks({});
+    setPrices({});
+  };
+
   const pickCustomer = async (c) => {
     setCustomer(c);
     setSupplier('');
     setSuppliers([]);
     setSeasons([]);
     setSeason('');
-    setGroups([]);
-    setPicked({});
-    setQtys({});
+    clearMaterials();
     if (!c) return;
     try {
       setSuppliers((await call(`/po/suppliers?customer=${encodeURIComponent(c)}`)).suppliers || []);
@@ -306,9 +341,7 @@ function PurchaseOrders({ user }) {
     setSupplier(s);
     setSeasons([]);
     setSeason('');
-    setGroups([]);
-    setPicked({});
-    setQtys({});
+    clearMaterials();
     if (!s) return;
     try {
       const list = (await call(`/po/seasons?customer=${encodeURIComponent(customer)}&supplier=${encodeURIComponent(s)}`)).seasons || [];
@@ -320,17 +353,17 @@ function PurchaseOrders({ user }) {
 
   const pickSeason = async (sea) => {
     setSeason(sea);
-    setGroups([]);
-    setPicked({});
-    setQtys({});
+    clearMaterials();
     if (!sea) return;
     setMatLoading(true);
     try {
       const list = (await call(`/po/materials?customer=${encodeURIComponent(customer)}&supplier=${encodeURIComponent(supplier)}&season=${encodeURIComponent(sea)}`)).groups || [];
       setGroups(list);
       setPicked(Object.fromEntries(list.map((g) => [groupKey(g), true])));
-      // Start with the remaining qty on every line; change what you do not want to order now.
-      setQtys(Object.fromEntries(list.flatMap((g) => g.items.map((it) => [it.rowId, it.remainingQty > 0 ? String(it.remainingQty) : '']))));
+      const items = list.flatMap((g) => g.items);
+      setStocks(Object.fromEntries(items.map((it) => [it.rowId, String(it.stockQty || 0)])));
+      // Start with the remaining qty (Required - Stock - Ordered); change what you do not want to order now.
+      setQtys(Object.fromEntries(items.map((it) => [it.rowId, it.remainingQty > 0 ? String(it.remainingQty) : ''])));
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
     } finally {
@@ -339,6 +372,21 @@ function PurchaseOrders({ user }) {
   };
 
   const setAllPicked = (value) => setPicked(Object.fromEntries(groups.map((g) => [groupKey(g), value])));
+
+  /* ---------- stock adjustment (live) ---------- */
+  const stockNum = (it) => (stocks[it.rowId] === undefined ? Number(it.stockQty) || 0 : Number(stocks[it.rowId]) || 0);
+  const needLive = (it) => needOf(it.requiredQty, stockNum(it));
+  const remainingLive = (it) => round3(needLive(it) - it.orderedQty);
+  const allItems = useMemo(() => groups.flatMap((g) => g.items.map((it) => ({ g, it }))), [groups]);
+  const changedStocks = allItems.filter(({ it }) => round3(stockNum(it)) !== round3(Number(it.stockQty) || 0));
+
+  // Changing the stock changes what is left to order: the order qty follows it, and can be adjusted afterwards.
+  const onStock = (it, raw) => {
+    const v = decimalOnly(raw);
+    setStocks((s) => ({ ...s, [it.rowId]: v }));
+    const rem = round3(needOf(it.requiredQty, Number(v) || 0) - it.orderedQty);
+    setQtys((q) => ({ ...q, [it.rowId]: rem > 0 ? String(rem) : '' }));
+  };
 
   const lines = useMemo(
     () => groups.filter((g) => picked[groupKey(g)]).flatMap((g) => g.items.map((it) => ({ g, it, row: { ...it, bomNo: g.bomNo, styleNo: g.styleNo, modelCode: g.modelCode, season: g.season } }))),
@@ -351,15 +399,29 @@ function PurchaseOrders({ user }) {
     orderedLines.forEach(({ it }) => m.set(it.unit, (m.get(it.unit) || 0) + Number(qtys[it.rowId])));
     return [...m.entries()];
   }, [orderedLines, qtys]);
+  const poValue = orderedLines.reduce((n, { it }) => n + Number(qtys[it.rowId]) * (Number(prices[it.rowId]) || 0), 0);
+
+  const stockProblem = () => {
+    for (const { g, it } of changedStocks) {
+      if (stockNum(it) + it.orderedQty > it.requiredQty + EPS) {
+        return `${g.styleNo} / ${it.materialName}: stock ${fmtQty(stockNum(it))} + already ordered ${fmtQty(it.orderedQty)} is more than the BOM required ${fmtQty(it.requiredQty)}.`;
+      }
+    }
+    return null;
+  };
 
   const submit = async (e) => {
     e.preventDefault();
     if (!customer) return setMessage({ type: 'error', text: 'Select a buyer.' });
     if (!supplier) return setMessage({ type: 'error', text: 'Select a supplier.' });
     if (!season) return setMessage({ type: 'error', text: 'Select a season.' });
+    if (!shippingTerm) return setMessage({ type: 'error', text: 'Select a shipping term.' });
+    if (!paymentTerms) return setMessage({ type: 'error', text: 'Select payment terms.' });
     if (orderedLines.length === 0) return setMessage({ type: 'error', text: 'Enter an order quantity for at least one material.' });
-    const over = orderedLines.find(({ it }) => Number(qtys[it.rowId]) > it.remainingQty + 0.0005);
-    if (over) return setMessage({ type: 'error', text: `${over.g.styleNo} / ${over.it.materialName}: order qty is more than the remaining ${fmtQty(over.it.remainingQty)}.` });
+    const sp = stockProblem();
+    if (sp) return setMessage({ type: 'error', text: sp });
+    const over = orderedLines.find(({ it }) => Number(qtys[it.rowId]) > remainingLive(it) + EPS);
+    if (over) return setMessage({ type: 'error', text: `${over.g.styleNo} / ${over.it.materialName}: order qty is more than the remaining ${fmtQty(remainingLive(over.it))}.` });
 
     setSaving(true);
     setMessage(null);
@@ -371,7 +433,10 @@ function PurchaseOrders({ user }) {
           customer,
           supplier,
           season,
-          lines: orderedLines.map(({ it }) => ({ rowId: it.rowId, qty: Number(qtys[it.rowId]) })),
+          shippingTerm,
+          paymentTerms,
+          stocks: changedStocks.map(({ it }) => ({ rowId: it.rowId, stockQty: stockNum(it) })),
+          lines: orderedLines.map(({ it }) => ({ rowId: it.rowId, qty: Number(qtys[it.rowId]), unitPrice: Number(prices[it.rowId]) || 0 })),
         }),
       });
       setMessage({ type: 'ok', text: `Purchase order ${data.po.poNo} saved with ${data.po.lines.length} material line${data.po.lines.length === 1 ? '' : 's'}.` });
@@ -382,6 +447,50 @@ function PurchaseOrders({ user }) {
       setMessage({ type: 'error', text: err.message });
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Stock adjustment without making a PO (for example when everything is covered by stock).
+  const saveStockOnly = async () => {
+    const sp = stockProblem();
+    if (sp) return setMessage({ type: 'error', text: sp });
+    setSavingStock(true);
+    setMessage(null);
+    try {
+      await call('/po/stock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stocks: changedStocks.map(({ it }) => ({ rowId: it.rowId, stockQty: stockNum(it) })) }),
+      });
+      setMessage({ type: 'ok', text: `Stock saved for ${changedStocks.length} material${changedStocks.length === 1 ? '' : 's'}.` });
+      await pickSeason(season); // reload: Need to Order and Remaining now use the new stock
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    } finally {
+      setSavingStock(false);
+    }
+  };
+
+  /* ---------- edit the ordered qty of a saved PO line ---------- */
+  const saveLine = async (po, l) => {
+    const k = `${po.id}|${l.rowId}`;
+    const qty = Number(lineEdits[k]);
+    if (!(qty > 0)) return setMessage({ type: 'error', text: 'Order quantity must be greater than 0.' });
+    setSavingLine(k);
+    setMessage(null);
+    try {
+      await call(`/po/${po.id}/line`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rowId: l.rowId, qty }) });
+      setLineEdits((m) => {
+        const next = { ...m };
+        delete next[k];
+        return next;
+      });
+      setMessage({ type: 'ok', text: `${po.poNo}: ${l.materialName} order qty changed to ${fmtQty(qty)}.` });
+      loadPos();
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    } finally {
+      setSavingLine(null);
     }
   };
 
@@ -434,7 +543,7 @@ function PurchaseOrders({ user }) {
     </div>
   ) : null;
 
-  const listColSpan = 11;
+  const listColSpan = 12;
 
   return (
     <div className="text-zinc-900">
@@ -510,6 +619,24 @@ function PurchaseOrders({ user }) {
               </div>
             </div>
 
+            {/* Commercial terms: required before the PO can be saved */}
+            <div className="grid gap-3 md:grid-cols-2">
+              <div>
+                <label className={labelCls}>Shipping term<span className="text-red-700"> *</span></label>
+                <select value={shippingTerm} onChange={(e) => setShippingTerm(e.target.value)} className={inputCls}>
+                  <option value="">Select term</option>
+                  {SHIPPING_TERMS.map((t) => <option key={t}>{t}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className={labelCls}>Payment terms<span className="text-red-700"> *</span></label>
+                <select value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} className={inputCls}>
+                  <option value="">Select terms</option>
+                  {PAYMENT_TERMS.map((t) => <option key={t}>{t}</option>)}
+                </select>
+              </div>
+            </div>
+
             {matLoading ? (
               <div className="flex items-center gap-2 text-xs text-zinc-500">
                 <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Loading BOM materials…
@@ -556,34 +683,56 @@ function PurchaseOrders({ user }) {
                   </div>
                 </div>
 
+                <p className="text-[11px] text-zinc-500">
+                  Enter the <span className="font-medium text-zinc-700">Stock qty</span> you already have; Need to order = BOM required &minus; stock, and the order qty follows it. Order qty cannot be more than the remaining BOM requirement.
+                </p>
+
                 {/* Materials: every BOM field */}
                 <div className="overflow-auto rounded-md border border-zinc-300">
-                  <table className="w-full min-w-[2700px] text-left text-[13px]">
+                  <table className="w-full min-w-[3500px] text-left text-[13px]">
                     <thead className={thead}>
                       <tr>
                         <MatHead />
                         <th className={`${th} text-right`}>BOM required</th>
+                        <th className={`${th} text-right`}>Stock qty</th>
+                        <th className={`${th} text-right`}>Need to order</th>
                         <th className={`${th} text-right`}>Already ordered</th>
                         <th className={`${th} text-right`}>Remaining</th>
                         <th className={`${th} text-right`}>Order qty</th>
+                        <th className={`${th} text-right`}>Unit price ($)</th>
+                        <th className={`${th} text-right`}>Value ($)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
                       {lines.length === 0 ? (
                         <tr>
-                          <td colSpan={MAT_COLS.length + 4} className="px-4 py-8 text-center text-sm text-zinc-500">Select at least one style and model above.</td>
+                          <td colSpan={MAT_COLS.length + 8} className="px-4 py-8 text-center text-sm text-zinc-500">Select at least one style and model above.</td>
                         </tr>
                       ) : (
                         lines.map(({ g, it, row }) => {
                           const v = qtys[it.rowId] ?? '';
-                          const over = Number(v) > it.remainingQty + 0.0005;
-                          const none = it.remainingQty <= 0;
+                          const remaining = remainingLive(it);
+                          const over = Number(v) > remaining + EPS;
+                          const none = remaining <= 0;
+                          const stockChanged = round3(stockNum(it)) !== round3(Number(it.stockQty) || 0);
+                          const stockBad = stockNum(it) + it.orderedQty > it.requiredQty + EPS;
                           return (
                             <tr key={it.rowId} className="hover:bg-zinc-50">
                               <MatCells row={row} />
                               <td className={`${td} text-right`} title={it.consumption ? undefined : 'Enter the consumption in the BOM first'}>{fmtQty(it.requiredQty)}</td>
+                              <td className={`${td} w-28`}>
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={stocks[it.rowId] ?? ''}
+                                  onChange={(e) => onStock(it, e.target.value)}
+                                  aria-label={`Stock qty ${g.styleNo} ${it.materialName}`}
+                                  className={`${cellInput} ${stockBad ? 'border-red-700 text-red-700' : stockChanged ? 'border-teal-700 bg-teal-50' : ''}`}
+                                />
+                              </td>
+                              <td className={`${td} text-right`}>{fmtQty(needLive(it))}</td>
                               <td className={`${td} text-right`}>{fmtQty(it.orderedQty)}</td>
-                              <td className={`${td} text-right font-semibold ${it.remainingQty < 0 ? 'text-red-700' : 'text-teal-800'}`}>{fmtQty(it.remainingQty)}</td>
+                              <td className={`${td} text-right font-semibold ${remaining < 0 ? 'text-red-700' : 'text-teal-800'}`}>{fmtQty(remaining)}</td>
                               <td className={`${td} w-32`}>
                                 <input
                                   type="number"
@@ -593,10 +742,22 @@ function PurchaseOrders({ user }) {
                                   disabled={none}
                                   onChange={(e) => setQtys((q) => ({ ...q, [it.rowId]: e.target.value }))}
                                   aria-label={`Order qty ${g.styleNo} ${it.materialName}`}
-                                  placeholder={none ? 'Fully ordered' : '0'}
-                                  className={`${inputCls} text-right tabular-nums ${over ? 'border-red-700 text-red-700' : ''}`}
+                                  placeholder={none ? 'Fully covered' : '0'}
+                                  className={`${cellInput} ${over ? 'border-red-700 text-red-700' : ''}`}
                                 />
                               </td>
+                              <td className={`${td} w-28`}>
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={prices[it.rowId] ?? ''}
+                                  onChange={(e) => setPrices((p) => ({ ...p, [it.rowId]: decimalOnly(e.target.value) }))}
+                                  aria-label={`Unit price ${g.styleNo} ${it.materialName}`}
+                                  placeholder="0.00"
+                                  className={cellInput}
+                                />
+                              </td>
+                              <td className={`${td} text-right`}>{fmtMoney((Number(v) || 0) * (Number(prices[it.rowId]) || 0))}</td>
                             </tr>
                           );
                         })
@@ -609,14 +770,24 @@ function PurchaseOrders({ user }) {
                   <span className="font-medium text-zinc-900">{orderedLines.length}</span> line{orderedLines.length === 1 ? '' : 's'} to order
                   {unitTotals.length ? ' · ' : ''}
                   {unitTotals.map(([unit, total]) => `${fmtQty(total)} ${unit}`).join(', ')}
+                  {poValue > 0 ? ` · PO value $${fmtMoney(poValue)}` : ''}
+                  {changedStocks.length ? ` · ${changedStocks.length} stock change${changedStocks.length === 1 ? '' : 's'} to save` : ''}
                 </p>
               </>
             ) : null}
           </div>
 
           <div className="flex flex-wrap justify-end gap-2 border-t border-zinc-200 px-4 py-3">
-            <button type="button" onClick={() => setShowForm(false)} disabled={saving} className={btnSecondary}>Cancel</button>
-            <button type="submit" disabled={saving || orderedLines.length === 0} className={btnPrimary}>
+            <button type="button" onClick={() => setShowForm(false)} disabled={saving || savingStock} className={btnSecondary}>Cancel</button>
+            {changedStocks.length > 0 ? (
+              <button type="button" onClick={saveStockOnly} disabled={saving || savingStock} className={btnSecondary}>
+                <span className="inline-flex items-center gap-2">
+                  {savingStock ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
+                  {savingStock ? 'Saving…' : 'Save stock only'}
+                </span>
+              </button>
+            ) : null}
+            <button type="submit" disabled={saving || savingStock || orderedLines.length === 0} className={btnPrimary}>
               <span className="inline-flex items-center gap-2">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Save className="h-4 w-4" aria-hidden="true" />}
                 {saving ? 'Saving…' : 'Save purchase order'}
@@ -714,15 +885,16 @@ function PurchaseOrders({ user }) {
         </div>
 
         <div className="overflow-auto">
-          <table className="w-full min-w-[1000px] text-left text-[13px]">
+          <table className="w-full min-w-[1200px] text-left text-[13px]">
             <thead className={thead}>
               <tr>
                 <th className={`${th} w-8`} />
                 <th className={th}>PO no</th>
                 <th className={th}>Buyer</th>
                 <th className={th}>Supplier</th>
+                <th className={th}>Shipping</th>
+                <th className={th}>Payment</th>
                 <th className={th}>Order date</th>
-                <th className={th}>Delivery</th>
                 <th className={`${th} text-right`}>Lines</th>
                 <th className={th}>Status</th>
                 <th className={th}>Registered by</th>
@@ -749,6 +921,8 @@ function PurchaseOrders({ user }) {
                 filtered.map((po) => {
                   const open = Boolean(expanded[po.id]);
                   const hlCount = styleFocus ? po.lines.filter(isFocusLine).length : 0;
+                  const editable = po.status === 'Active' && canManage(po);
+                  const shipCount = (po.shipments || []).length;
                   return (
                     <Fragment key={po.id}>
                       <tr className={`hover:bg-zinc-50 ${po.status === 'Cancelled' ? 'text-zinc-400' : ''}`}>
@@ -760,8 +934,9 @@ function PurchaseOrders({ user }) {
                         <td className={`${td} whitespace-nowrap font-semibold`}>{po.poNo}</td>
                         <td className={td}>{po.customer}</td>
                         <td className={td}>{po.supplier}</td>
+                        <td className={`${td} whitespace-nowrap`}>{po.shippingTerm || '—'}</td>
+                        <td className={`${td} whitespace-nowrap`}>{po.paymentTerms || '—'}</td>
                         <td className={`${td} whitespace-nowrap`}>{fmtDate(po.orderDate)}</td>
-                        <td className={`${td} whitespace-nowrap`}>{fmtDate(po.deliveryDate)}</td>
                         <td className={`${td} text-right`}>
                           {po.lines.length}
                           {styleFocus ? <span className="block text-[11px] font-normal text-teal-800">{hlCount} of this style</span> : null}
@@ -787,24 +962,60 @@ function PurchaseOrders({ user }) {
                       {open ? (
                         <tr>
                           <td colSpan={listColSpan} className="bg-zinc-50 px-4 py-3">
-                            {po.remarks ? <p className="mb-2 text-xs text-zinc-600">Remarks: {po.remarks}</p> : null}
+                            {shipCount || po.remarks || editable ? (
+                              <p className="mb-2 text-xs text-zinc-600">
+                                {shipCount ? `${shipCount} shipment${shipCount === 1 ? '' : 's'} (see Development Order Tracking)` : ''}
+                                {po.remarks ? `${shipCount ? ' · ' : ''}Remarks: ${po.remarks}` : ''}
+                                {editable ? `${shipCount || po.remarks ? ' · ' : ''}You can change the ordered qty below. It cannot be more than the BOM still allows.` : ''}
+                              </p>
+                            ) : null}
                             <div className="overflow-auto rounded-md border border-zinc-300 bg-white">
-                              <table className="w-full min-w-[2500px] text-left text-xs">
+                              <table className="w-full min-w-[3000px] text-left text-xs">
                                 <thead className="border-b border-zinc-300 bg-zinc-50 text-zinc-500">
                                   <tr>
                                     <MatHead />
                                     <th className={`${th} text-right`}>BOM required</th>
                                     <th className={`${th} text-right`}>Ordered here</th>
+                                    <th className={`${th} text-right`}>Received</th>
+                                    <th className={`${th} text-right`}>Unit price ($)</th>
+                                    <th className={`${th} text-right`}>Value ($)</th>
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
                                   {po.lines.map((l) => {
                                     const hl = isFocusLine(l);
+                                    const k = `${po.id}|${l.rowId}`;
+                                    const val = lineEdits[k] ?? String(l.qty);
+                                    const changed = val !== String(l.qty);
                                     return (
                                       <tr key={l.rowId} data-hl={hl ? 'true' : undefined} className={hl ? 'bg-teal-50' : ''}>
                                         <MatCells row={{ ...l, supplier: l.supplier || po.supplier }} />
                                         <td className={`${td} text-right`}>{fmtQty(l.requiredQty)}</td>
-                                        <td className={`${td} text-right font-semibold`}>{fmtQty(l.qty)}</td>
+                                        <td className={`${td} w-44`}>
+                                          {editable ? (
+                                            <div className="flex items-center gap-1.5">
+                                              <input
+                                                type="number"
+                                                min={0}
+                                                step="any"
+                                                value={val}
+                                                onChange={(e) => setLineEdits((m) => ({ ...m, [k]: e.target.value }))}
+                                                aria-label={`Ordered qty ${po.poNo} ${l.materialName}`}
+                                                className={`${cellInput} ${changed ? 'border-teal-700 bg-teal-50' : ''}`}
+                                              />
+                                              {changed ? (
+                                                <button type="button" onClick={() => saveLine(po, l)} disabled={savingLine === k} className={btnSmall}>
+                                                  {savingLine === k ? '…' : 'Save'}
+                                                </button>
+                                              ) : null}
+                                            </div>
+                                          ) : (
+                                            <span className="block text-right font-semibold">{fmtQty(l.qty)}</span>
+                                          )}
+                                        </td>
+                                        <td className={`${td} text-right`}>{fmtQty(receivedOf(po, l.rowId))}</td>
+                                        <td className={`${td} text-right`}>{fmtMoney(l.unitPrice)}</td>
+                                        <td className={`${td} text-right`}>{fmtMoney((Number(l.unitPrice) || 0) * (Number(l.qty) || 0))}</td>
                                       </tr>
                                     );
                                   })}
@@ -846,11 +1057,13 @@ function PurchaseOrders({ user }) {
               </button>
             </div>
             <div className="overflow-auto">
-              <table className="w-full min-w-[2500px] text-left text-xs">
+              <table className="w-full min-w-[2700px] text-left text-xs">
                 <thead className={thead}>
                   <tr>
                     <MatHead />
                     <th className={`${th} text-right`}>BOM required</th>
+                    <th className={`${th} text-right`}>Stock</th>
+                    <th className={`${th} text-right`}>Already ordered</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
@@ -858,6 +1071,8 @@ function PurchaseOrders({ user }) {
                     <tr key={r.rowId || `bom-row-${i}`}>
                       <MatCells row={{ ...r, bomNo: bomView.bomNo, styleNo: bomView.styleNo, modelCode: bomView.modelCode, season: bomView.season }} />
                       <td className={`${td} text-right`}>{fmtQty(r.requiredQty)}</td>
+                      <td className={`${td} text-right`}>{fmtQty(r.stockQty)}</td>
+                      <td className={`${td} text-right`}>{fmtQty(r.orderedQty)}</td>
                     </tr>
                   ))}
                 </tbody>

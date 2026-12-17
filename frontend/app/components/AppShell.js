@@ -25,7 +25,8 @@ const LINKS = [{ href: '/', label: 'Dashboard', icon: Home }];
 const DEVELOPMENT_LINKS = [
   { href: '/rd-style-list', label: 'R&D Style List', icon: FlaskConical },
   { href: '/bom-registration', label: 'Development BOM', icon: ClipboardList },
-  { href: '/puechase-order', label: 'Material POs', icon: ArrowDownUp }
+  { href: '/purchase-order', label: 'Material POs', icon: ArrowDownUp },
+  { href: '/development-order-tracking', label: 'Order Tracking', icon: ArrowDownUp }
 ];
 
 // Sales pages: Style List, then the Booking / BOM Management page.

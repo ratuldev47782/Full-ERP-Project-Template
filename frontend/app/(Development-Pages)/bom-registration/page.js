@@ -358,8 +358,11 @@ function BomRegistration({ user }) {
   }, [dirty]);
 
   const q = query.trim().toLowerCase();
-  const results = q
-    ? styles.filter((s) => [s.styleNo, s.customer, s.brandName, s.colorName, s.modelCode, s.season].some((v) => (v || '').toLowerCase().includes(q))).slice(0, 8)
+  // Show the list of styles that already have a created BOM when nothing is selected, so the user can browse and click.
+  const results = (q || !selected)
+    ? (q
+        ? styles.filter((s) => [s.styleNo, s.customer, s.brandName, s.colorName, s.modelCode, s.season].some((v) => (v || '').toLowerCase().includes(q))).slice(0, 8)
+        : styles.filter((s) => s.bomRows !== null && s.bomRows !== undefined).slice(0, 50))
     : [];
 
   // Every row always carries the style's model code (older BOMs had it empty or typed by hand). Also clears the undo history.
@@ -579,7 +582,7 @@ function BomRegistration({ user }) {
         {q ? (
           <ul className="absolute z-30 mt-1 w-full divide-y divide-zinc-200 rounded-md border border-zinc-300 bg-white shadow-sm">
             {results.length === 0 ? (
-              <li className="px-3 py-2 text-xs text-zinc-500">No styles match your search.</li>
+              <li className="px-3 py-2 text-xs text-zinc-500">{q ? 'No styles match your search.' : 'No BOM is created yet. Search a style to create one.'}</li>
             ) : (
               results.map((s) => (
                 <li key={s.id}>

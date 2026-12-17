@@ -115,7 +115,7 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * rows            embedded array of BOM rows (rowId, category, gmtsModel,
  *                 materialName, materialModelCode, materialDescription,
  *                 articleCode, materialColorName, cuttableWidth, consumption,
- *                 wastage, size, unit, supplier, countryOrigin).
+ *                 wastage, size, unit, supplier, countryOrigin, stockQty).
  *                 SL is the array position. rowId is a stable id that purchase
  *                 orders point to. Required / Ordered / Remaining qty are NOT
  *                 stored, they are calculated (see requirements.js).
@@ -318,6 +318,7 @@ const bomRowSchema = new Schema(
     unit: { type: String, required: true, trim: true, maxlength: 20 },
     supplier: { type: String, trim: true, default: '', maxlength: 120 },
     countryOrigin: { type: String, trim: true, default: '', maxlength: 60 },
+    stockQty: { type: Number, min: 0, default: 0 }, // stock in the store, edited on Material Purchase Orders
   },
   { _id: false }
 );
@@ -346,6 +347,10 @@ developmentBomSchema.index({ styleNo: 1, modelCode: 1, season: 1 }, { unique: tr
 /* PurchaseOrders                                                     */
 /* ------------------------------------------------------------------ */
 
+const SHIPPING_TERMS = ['EXW', 'FOB', 'CFR', 'CIF', 'CPT', 'C&F'];
+const SHIP_TYPES = ['LCL', 'FCL', 'AIR', 'COURIER', 'TRUCK'];
+const PAYMENT_TERMS = ['BP', 'FOC', 'Cancel', 'LC 30', 'LC 45', 'LC 60', 'LC 90', 'LC Sight', 'SC 15', 'SC 30', 'SC 45', 'SC 60', 'SC 90', 'TT 120', 'TT 30', 'TT 60', 'TT 90', 'TT AD'];
+
 const poLineSchema = new Schema(
   {
     bomNo: { type: String, trim: true, uppercase: true, default: '', maxlength: 90 },
@@ -368,7 +373,35 @@ const poLineSchema = new Schema(
     size: { type: String, trim: true, default: '', maxlength: 60 },
     unit: { type: String, required: true, trim: true, maxlength: 20 },
     requiredQty: { type: Number, default: 0 }, // snapshot of the BOM requirement when the PO was made
+    unitPrice: { type: Number, min: 0, default: 0 },
     qty: { type: Number, required: true, min: 0.001 },
+  },
+  { _id: false }
+);
+
+const shipmentLineSchema = new Schema(
+  {
+    rowId: { type: String, required: true, trim: true },
+    qty: { type: Number, required: true, min: 0.001 },
+  },
+  { _id: false }
+);
+
+const shipmentSchema = new Schema(
+  {
+    shipmentId: { type: String, required: true, trim: true },
+    shipType: { type: String, trim: true, enum: [...SHIP_TYPES, ''], default: '' },
+    port: { type: String, trim: true, default: '', maxlength: 120 },
+    blNo: { type: String, trim: true, default: '', maxlength: 120 },
+    pkg: { type: String, trim: true, default: '', maxlength: 120 },
+    atd: { type: Date, default: null },
+    eta: { type: Date, default: null },
+    inDate: { type: Date, default: null },
+    invoiceNo: { type: String, trim: true, default: '', maxlength: 120 },
+    lines: { type: [shipmentLineSchema], default: [] },
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: null },
+    updatedBy: { type: registeredBySchema, default: null },
   },
   { _id: false }
 );
@@ -379,11 +412,16 @@ const purchaseOrderSchema = new Schema(
     customer: { type: String, required: true, trim: true, maxlength: 80 },
     supplier: { type: String, required: true, trim: true, maxlength: 120 },
     status: { type: String, enum: ['Active', 'Cancelled'], default: 'Active' },
+    shippingTerm: { type: String, trim: true, enum: SHIPPING_TERMS, default: '' },
+    paymentTerms: { type: String, trim: true, enum: PAYMENT_TERMS, default: '' },
+    piNo: { type: String, trim: true, default: '', maxlength: 60 },
     orderDate: { type: Date, required: true },
+    etd: { type: Date, default: null },
     deliveryDate: { type: Date, default: null },
     remarks: { type: String, trim: true, default: '', maxlength: 500 },
     registeredBy: { type: registeredBySchema, required: true },
     cancelledAt: { type: Date, default: null },
+    shipments: { type: [shipmentSchema], default: [] },
     lines: {
       type: [poLineSchema],
       validate: { validator: (v) => Array.isArray(v) && v.length > 0, message: 'Add at least one material line.' },
@@ -485,6 +523,9 @@ module.exports = {
   Style: models.Style || model('Style', styleSchema),
   DevelopmentBom: models.DevelopmentBom || model('DevelopmentBom', developmentBomSchema),
   PurchaseOrder: models.PurchaseOrder || model('PurchaseOrder', purchaseOrderSchema),
+  SHIPPING_TERMS,
+  PAYMENT_TERMS,
+  SHIP_TYPES,
   SalesStyle: models.SalesStyle || model('SalesStyle', salesStyleSchema),
   userSchema,
   workSchema,

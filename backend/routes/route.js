@@ -13,6 +13,7 @@ const styleController = require('../controllers/DevelopmentControllers/styleCont
 const tackpackController = require('../controllers/DevelopmentControllers/tackpackController');
 const bomController = require('../controllers/DevelopmentControllers/bomController');
 const poController = require('../controllers/DevelopmentControllers/poController');
+const trackingController = require('../controllers/DevelopmentControllers/trackingController');
 const salesStyleController = require('../controllers/SalesController/salesStyleController');
 const bookingBomController = require('../controllers/SalesController/bookingBomController');
 const cadController = require('../controllers/CadController/cadController');
@@ -65,9 +66,19 @@ router.get('/po/seasons', authMiddleware, poController.listSeasons);
 router.get('/po/materials', authMiddleware, poController.listMaterials);
 router.get('/po', authMiddleware, poController.listPos);
 router.post('/po', authMiddleware, poController.createPo);
+// Stock adjustment without a new PO: body { stocks: [{ rowId, stockQty }] }.
+router.post('/po/stock', authMiddleware, poController.saveStock);
+// Edit the ordered qty (and unit price) of one line of an active PO.
+router.patch('/po/:id/line', authMiddleware, poController.updatePoLine);
 router.patch('/po/:id/cancel', authMiddleware, poController.cancelPo);
 // Delete: removes the whole PO with all its lines (creator or admin).
 router.delete('/po/:id', authMiddleware, poController.deletePo);
+
+// ---- Development: Order Tracking (BOM + POs + shipments) ----
+router.get('/tracking/boms', authMiddleware, trackingController.listTrackingBoms);
+router.get('/tracking', authMiddleware, trackingController.getTracking);
+router.put('/tracking/shipment', authMiddleware, trackingController.saveShipment);
+router.delete('/tracking/shipment/:poId/:shipmentId', authMiddleware, trackingController.deleteShipment);
 
 // ---- Sales: Style List (any signed-in user) ----
 // '/sales/styles/...' must stay above any future '/sales/styles/:id' GET route.

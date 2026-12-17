@@ -1,24 +1,26 @@
 /**
  * backend/controllers/DevelopmentControllers/requirements.js
  *
- * Shared calculations for the BOM and Purchase Order screens.
+ * Shared calculations for the BOM, Purchase Order and Order Tracking screens.
  *
- *   Required Qty  = Consumption x Sample qty x (1 + Wastage% / 100)
- *   Ordered Qty   = sum of that BOM row's qty on all ACTIVE purchase orders
- *   Remaining Qty = Required Qty - Ordered Qty
- *   pos           = the same Ordered Qty split by PO: [{ poNo, qty }] (ACTIVE POs only)
+ *   Required Qty    = Consumption x Sample qty x (1 + Wastage% / 100)
+ *   Stock Qty       = stock already in the store for this material (BOM row `stockQty`,
+ *                     edited ONLY on the Material Purchase Orders page)
+ *   Need to Order   = max(Required Qty - Stock Qty, 0)
+ *   Ordered Qty     = sum of that BOM row's qty on all ACTIVE purchase orders
+ *   Remaining Qty   = Need to Order - Ordered Qty
+ *   pos             = the same Ordered Qty split by PO: [{ poNo, qty }] (ACTIVE POs only)
  *
  * One BOM belongs to ONE style record (style no + model code + season), so
- * "Sample qty" is simply the orderQty of that style record. Colors are not part
- * of the key any more.
+ * "Sample qty" is simply the orderQty of that style record.
  *
- * Nothing calculated is stored on the BOM, so a change to the style quantity or
- * to the consumption is always reflected. Only PO lines are stored.
+ * Nothing calculated is stored on the BOM. Only the stock qty (an input) and PO lines are stored.
  */
 
 const crypto = require('crypto');
 const { Style, DevelopmentBom, PurchaseOrder } = require('../../models/model');
 
+const EPS = 0.0005;
 const norm = (v) => String(v || '').trim().toUpperCase();
 const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
 const keyOf = (styleNo, modelCode, season) => `${norm(styleNo)}|${norm(modelCode)}|${norm(season)}`;
@@ -28,6 +30,9 @@ const bomNoOf = (styleNo, modelCode, season) =>
 
 const calcRequired = (row, orderQty) =>
   round3((Number(row.consumption) || 0) * (Number(orderQty) || 0) * (1 + (Number(row.wastage) || 0) / 100));
+
+/** Need to Order = Required - Stock, never below 0. */
+const calcNeed = (requiredQty, stockQty) => round3(Math.max((Number(requiredQty) || 0) - (Number(stockQty) || 0), 0));
 
 /** "PO-1, PO-2, PO-3 +4 more" for error messages. */
 const fmtList = (items, max = 5) => items.slice(0, max).join(', ') + (items.length > max ? ` +${items.length - max} more` : '');
@@ -106,7 +111,10 @@ async function ensureRowIds(doc) {
   return doc;
 }
 
-/** Adds orderQty (sample qty), and requiredQty / orderedQty / remainingQty / pos to each row of a plain BOM object. */
+/**
+ * Adds orderQty (sample qty), and requiredQty / stockQty / needQty / orderedQty / remainingQty / pos
+ * to each row of a plain BOM object.
+ */
 async function withCalcs(bom) {
   const key = { styleNo: norm(bom.styleNo), modelCode: norm(bom.modelCode), season: norm(bom.season) };
   const totals = await styleTotals(key);
@@ -115,10 +123,27 @@ async function withCalcs(bom) {
   const [ordered, breakdown] = await Promise.all([orderedByRow(rowIds), poBreakdownByRow(rowIds)]);
   const rows = bom.rows.map((r) => {
     const requiredQty = calcRequired(r, orderQty);
+    const stockQty = round3(Number(r.stockQty) || 0);
+    const needQty = calcNeed(requiredQty, stockQty);
     const orderedQty = ordered.get(r.rowId) || 0;
-    return { ...r, requiredQty, orderedQty, remainingQty: round3(requiredQty - orderedQty), pos: breakdown.get(r.rowId) || [] };
+    return { ...r, stockQty, requiredQty, needQty, orderedQty, remainingQty: round3(needQty - orderedQty), pos: breakdown.get(r.rowId) || [] };
   });
   return { ...bom, bomNo: bom.bomNo || bomNoOf(bom.styleNo, bom.modelCode, bom.season), orderQty, rows };
 }
 
-module.exports = { norm, round3, keyOf, bomNoOf, fmtList, calcRequired, styleTotals, orderedByRow, poBreakdownByRow, usageOf, ensureRowIds, withCalcs };
+module.exports = {
+  EPS,
+  norm,
+  round3,
+  keyOf,
+  bomNoOf,
+  fmtList,
+  calcRequired,
+  calcNeed,
+  styleTotals,
+  orderedByRow,
+  poBreakdownByRow,
+  usageOf,
+  ensureRowIds,
+  withCalcs,
+};
