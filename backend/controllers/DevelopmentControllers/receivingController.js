@@ -74,15 +74,32 @@ async function listReceivablePos(req, res, next) {
       .limit(300)
       .lean();
     res.json({
-      pos: pos.map((po) => ({
-        id: String(po._id),
-        poNo: po.poNo,
-        customer: po.customer,
-        supplier: po.supplier,
-        orderDate: po.orderDate,
-        lines: po.lines,
-        received: Object.fromEntries(receivedMap(po)),
-      })),
+      pos: pos.map((po) => {
+        // Existing receiving entries of this PO (for the auto In date = ATA of the entry).
+        const entries = new Map();
+        for (const r of po.receipts || []) {
+          if (r.voided) continue;
+          const key = String(r.supplierInvoiceNo || '').trim().toUpperCase();
+          if (!key || entries.has(key)) continue;
+          entries.set(key, {
+            invoiceNo: r.supplierInvoiceNo,
+            inDate: r.ata || r.inDate || null,
+            ata: r.ata || null,
+            awb: r.awb || '',
+            labDipStatus: r.labDipStatus || '',
+          });
+        }
+        return {
+          id: String(po._id),
+          poNo: po.poNo,
+          customer: po.customer,
+          supplier: po.supplier,
+          orderDate: po.orderDate,
+          lines: po.lines,
+          received: Object.fromEntries(receivedMap(po)),
+          entries: [...entries.values()],
+        };
+      }),
     });
   } catch (error) {
     next(error);
@@ -128,7 +145,7 @@ async function listReceipts(req, res, next) {
           materialName: line.materialName || '',
           unit: line.unit || '',
           supplierInvoiceNo: r.supplierInvoiceNo,
-          inDate: r.inDate,
+          inDate: r.ata || r.inDate,
           awb: r.awb || '',
           labDipStatus: r.labDipStatus || '',
           qty: r.qty,
@@ -177,24 +194,29 @@ async function createReceipts(req, res, next) {
       const poLine = po.lines.find((x) => x.rowId === l.rowId);
       if (!poLine) throw new HttpError(400, 'A material does not belong to this PO.');
       const qty = validQty(l.qty);
-      // Reuse an expected-only row of the same PO + invoice + material instead of adding a duplicate.
-      const placeholder = po.receipts.find(
+      // Reuse the receiving entry of the same PO + invoice + material (created on Order Tracking)
+      // instead of adding a duplicate row. Qty of the same invoice is added to that entry.
+      const sameEntry = po.receipts.filter(
         (r) =>
           !r.voided &&
-          r.rowId === poLine.rowId &&
-          !(Number(r.qty) > 0) &&
           String(r.supplierInvoiceNo || '').trim().toUpperCase() === invKey
       );
-      if (placeholder) {
-        placeholder.batchId = batchId;
-        placeholder.qty = qty;
-        placeholder.expectedQty = poLine.qty;
-        placeholder.inDate = inDate;
-        placeholder.awb = awb || placeholder.awb;
-        placeholder.labDipStatus = labDipStatus || placeholder.labDipStatus;
-        placeholder.updatedAt = now;
-        placeholder.updatedBy = by;
-        placeholder.history.push({ at: now, by: by.username, action: 'Created', qty, supplierInvoiceNo, inDate });
+      const target =
+        sameEntry.find((r) => r.rowId === poLine.rowId && !(Number(r.qty) > 0)) ||
+        sameEntry.find((r) => r.rowId === poLine.rowId);
+      if (target) {
+        const totalQty = round3((Number(target.qty) || 0) + qty);
+        target.batchId = batchId;
+        target.qty = totalQty;
+        target.expectedQty = poLine.qty;
+        // In Date = ATA of the receiving entry when it has one.
+        if (target.ata) target.inDate = target.ata;
+        else if (inDate) target.inDate = inDate;
+        target.awb = awb || target.awb;
+        target.labDipStatus = labDipStatus || target.labDipStatus;
+        target.updatedAt = now;
+        target.updatedBy = by;
+        target.history.push({ at: now, by: by.username, action: 'Created', qty: totalQty, supplierInvoiceNo, inDate: target.inDate });
         continue;
       }
       po.receipts.push({
@@ -239,7 +261,7 @@ async function updateReceipt(req, res, next) {
       if (!inv) throw new HttpError(400, 'Supplier invoice no is required.');
       r.supplierInvoiceNo = inv;
     }
-    if (req.body.inDate !== undefined) r.inDate = readDate(req.body.inDate, 'In date');
+    if (req.body.inDate !== undefined) r.inDate = r.ata || readDate(req.body.inDate, 'In date');
     if (req.body.qty !== undefined) r.qty = validQty(req.body.qty);
     if (req.body.awb !== undefined) r.awb = String(req.body.awb || '').trim().slice(0, 120);
     if (req.body.labDipStatus !== undefined) r.labDipStatus = readLabDip(req.body.labDipStatus);

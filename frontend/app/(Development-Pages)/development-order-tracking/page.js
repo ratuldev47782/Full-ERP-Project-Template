@@ -192,7 +192,6 @@ function Tracking({ user }) {
           ata: '',
           awb: '',
           labDipStatus: '',
-          inDate: '',
           receiptIds: [],
           lines: {},
           allVoided: true,
@@ -212,7 +211,6 @@ function Tracking({ user }) {
         if (!e.ata) e.ata = r.ata || '';
         if (!e.awb) e.awb = r.awb || '';
         if (!e.labDipStatus) e.labDipStatus = r.labDipStatus || '';
-        if (r.inDate && (!e.inDate || new Date(r.inDate) > new Date(e.inDate))) e.inDate = r.inDate;
         const prev = e.lines[r.rowId];
         const exp = Number(r.expectedQty) || 0;
         if (prev) {
@@ -232,7 +230,7 @@ function Tracking({ user }) {
     return [...saved, ...newRecvs.map((n, i) => ({ ...n, no: saved.length + i + 1, isNew: true }))];
   }, [savedRecvs, newRecvs]);
 
-  // Expected Qty = PO line qty (auto). Actual Receiving Qty = qty of the saved receipts (auto).
+  // Expected Qty = PO line qty (auto). Actual Receiving Qty = qty of the saved receipts (auto). In Date = ATA (auto).
   const head = (e) => ({ ...e, ...(drafts[e.key]?.h || {}) });
   const actualOf = (e, rowId) => Number(e.lines?.[rowId]?.qty) || 0;
   const setHead = (key, field, val) =>
@@ -248,7 +246,7 @@ function Tracking({ user }) {
     const key = `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setNewRecvs((n) => [
       ...n,
-      { key, poId: '', poNo: '', invoiceNo: '', shipType: '', port: '', pkg: '', atd: '', etd: '', eta: '', ata: '', awb: '', labDipStatus: '', inDate: '', lines: {} },
+      { key, poId: '', poNo: '', invoiceNo: '', shipType: '', port: '', pkg: '', atd: '', etd: '', eta: '', ata: '', awb: '', labDipStatus: '', lines: {} },
     ]);
   };
 
@@ -262,7 +260,7 @@ function Tracking({ user }) {
     (data?.receipts || []).forEach((r) => {
       if (r.rowId !== row.rowId || r.voided) return;
       received += Number(r.qty) || 0;
-      const d = toInput(r.inDate);
+      const d = toInput(r.ata || r.inDate);
       if (d && d > lastIn) lastIn = d;
     });
     received = round3(received);
@@ -301,9 +299,7 @@ function Tracking({ user }) {
     if (!String(h.invoiceNo || '').trim()) return setMessage({ type: 'error', text: `Receiving ${e.no}: enter the Supplier Invoice No.` });
     const rowsOfPo = data.rows.filter((r) => r.pos.some((p) => p.poId === h.poId));
     if (h.atd && h.eta && h.eta < h.atd) return setMessage({ type: 'error', text: `Receiving ${e.no}: ETA cannot be before the ATD.` });
-    if (h.atd && h.inDate && h.inDate < h.atd) return setMessage({ type: 'error', text: `Receiving ${e.no}: In Date cannot be before the ATD.` });
-    const anyActual = rowsOfPo.some((r) => actualOf(e, r.rowId) > 0);
-    if (anyActual && !toInput(h.inDate)) return setMessage({ type: 'error', text: `Receiving ${e.no}: enter the In Date of the received material.` });
+    if (h.atd && h.ata && h.ata < h.atd) return setMessage({ type: 'error', text: `Receiving ${e.no}: ATA cannot be before the ATD.` });
 
     setBusy(e.key);
     setMessage(null);
@@ -324,7 +320,6 @@ function Tracking({ user }) {
           ata: toInput(h.ata) || null,
           awb: h.awb || '',
           labDipStatus: h.labDipStatus || '',
-          inDate: toInput(h.inDate) || null,
           rowIds: rowsOfPo.map((r) => r.rowId),
         }),
       });
@@ -560,7 +555,7 @@ function Tracking({ user }) {
                           <HF label="ETA" title="Estimated arrival">
                             <input type="date" min={toInput(h.atd) || undefined} value={toInput(h.eta)} onChange={(ev) => setHead(e.key, 'eta', ev.target.value)} disabled={locked} className={`${hIn} tabular-nums`} />
                           </HF>
-                          <HF label="ATA" title="Actual arrival">
+                          <HF label="ATA" title="Actual arrival (this is the In Date)">
                             <input type="date" value={toInput(h.ata)} onChange={(ev) => setHead(e.key, 'ata', ev.target.value)} disabled={locked} className={`${hIn} tabular-nums`} />
                           </HF>
                           <HF label="Lab Dip" title="Lab Dip Status">
@@ -568,9 +563,6 @@ function Tracking({ user }) {
                               <option value="" />
                               {LAB_DIP_STATUSES.map((t) => <option key={t}>{t}</option>)}
                             </select>
-                          </HF>
-                          <HF label="In Date" title="Actual date the material arrives at the store">
-                            <input type="date" min={toInput(h.atd) || undefined} value={toInput(h.inDate)} onChange={(ev) => setHead(e.key, 'inDate', ev.target.value)} disabled={locked} className={`${hIn} tabular-nums`} />
                           </HF>
                           <div className="mt-1 grid grid-cols-2 gap-1 border-t border-zinc-300 pt-0.5 text-center text-[9px] font-bold leading-tight text-teal-900">
                             <span>Expected Qty</span>

@@ -79,6 +79,22 @@ function Receiving({ user }) {
 
   const po = useMemo(() => pos.find((p) => p.id === poId) || null, [pos, poId]);
 
+  // Existing receiving entry of the same PO + supplier invoice (created on Order Tracking).
+  const matchedEntry = useMemo(() => {
+    if (!po || !invoice.trim()) return null;
+    const k = invoice.trim().toLowerCase();
+    return (po.entries || []).find((e) => String(e.invoiceNo || '').trim().toLowerCase() === k) || null;
+  }, [po, invoice]);
+
+  // In Date of a matched entry is the ATA of that entry (auto).
+  useEffect(() => {
+    if (!matchedEntry) return;
+    const d = toInput(matchedEntry.ata || matchedEntry.inDate);
+    if (d) setInDate(d);
+    if (matchedEntry.awb) setAwb(matchedEntry.awb);
+    if (matchedEntry.labDipStatus) setLabDip(matchedEntry.labDipStatus);
+  }, [matchedEntry]);
+
   const poMatches = useMemo(() => {
     const t = poQuery.trim().toLowerCase();
     if (!t) return [];

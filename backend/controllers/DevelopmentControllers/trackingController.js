@@ -11,7 +11,7 @@
  *
  * There is ONE receiving system. One receiving entry = one PO No. + one Supplier
  * Invoice No. Each entry holds its logistics fields (Type, Port, BL / AWB, PKG,
- * ATD, ETD, ETA, ATA, Lab Dip Status, In Date). The quantities are automatic:
+ * ATD, ETD, ETA, ATA, Lab Dip Status). In Date is the ATA (automatic). The quantities are automatic:
  *   - Expected Qty = the PO qty of that material (taken from the PO line)
  *   - Actual Receiving Qty = the received qty recorded on Material Receiving Store
  *     (receipts of the same PO No. + Supplier Invoice No.)
@@ -26,7 +26,8 @@
  *   - a Supplier Invoice No. is required for every receiving entry
  *   - Expected Qty is never typed by hand; it is the PO line qty
  *   - Actual Receiving Qty is never typed here; it is created on Material Receiving Store
- *   - ATD <= ETA, ATD <= In Date
+ *   - In Date is automatic: it is the ATA (actual arrival date)
+ *   - ATD <= ETA, ATD <= ATA
  */
 
 const crypto = require('crypto');
@@ -143,7 +144,7 @@ async function getTracking(req, res, next) {
           materialName: line.materialName || '',
           unit: line.unit || '',
           supplierInvoiceNo: r.supplierInvoiceNo || '',
-          inDate: r.inDate || null,
+          inDate: r.ata || r.inDate || null,
           shipType: r.shipType || '',
           port: r.port || '',
           pkg: r.pkg || '',
@@ -163,7 +164,7 @@ async function getTracking(req, res, next) {
         });
       }
     }
-    receipts.sort((a, b) => new Date(b.inDate) - new Date(a.inDate) || new Date(b.createdAt) - new Date(a.createdAt));
+    receipts.sort((a, b) => new Date(b.inDate || 0) - new Date(a.inDate || 0) || new Date(b.createdAt) - new Date(a.createdAt));
 
     const rows = bom.rows.map((r) => ({
       rowId: r.rowId,
@@ -211,7 +212,8 @@ async function getTracking(req, res, next) {
 /**
  * Create or update one receiving entry (one PO + one Supplier Invoice No.).
  * body: { poId, invoiceNo, oldInvoiceNo?, shipType, port, pkg, awb, atd, etd, eta, ata,
- *         labDipStatus, inDate, rowIds: [rowId] }
+ *         labDipStatus, rowIds: [rowId] }
+ * In Date is not typed: it is filled automatically with the ATA.
  * Only the header fields are saved here. `rowIds` lists the BOM rows the browser shows;
  * a placeholder receipt (qty 0, Expected Qty = PO qty) is kept for each of them, so the
  * actual receiving entry made on Material Receiving Store for the same PO + invoice
@@ -240,9 +242,8 @@ async function saveReceiving(req, res, next) {
     const etd = toDateOrNull(req.body.etd, 'ETD');
     const eta = toDateOrNull(req.body.eta, 'ETA');
     const ata = toDateOrNull(req.body.ata, 'ATA');
-    const inDate = toDateOrNull(req.body.inDate, 'In Date');
     if (atd && eta && eta < atd) throw new HttpError(400, 'ETA cannot be before the ATD.');
-    if (atd && inDate && inDate < atd) throw new HttpError(400, 'In Date cannot be before the ATD.');
+    if (atd && ata && ata < atd) throw new HttpError(400, 'ATA cannot be before the ATD.');
     const labDipStatus = String(req.body.labDipStatus || '').trim();
     if (labDipStatus && !LAB_DIP_STATUSES.includes(labDipStatus)) throw new HttpError(400, 'Select a valid Lab Dip Status.');
     const awb = String(req.body.awb || '').trim().slice(0, 120);
@@ -267,16 +268,13 @@ async function saveReceiving(req, res, next) {
       byRow.set(r.rowId, list);
     }
 
-    // Existing received quantities need the actual arrival date.
-    const anyActual = targets.some((r) => Number(r.qty) > EPS);
-    if (anyActual && !inDate) throw new HttpError(400, 'Enter the In Date of the received material.');
-
     const by = { userId: req.currentUser._id, username: req.currentUser.username };
     const now = new Date();
-    const header = { supplierInvoiceNo: invoiceNo, shipType, port, pkg, atd, etd, eta, ata, awb, labDipStatus, inDate };
+    // In Date = ATA. When ATA is empty, keep the date already recorded on the receipt.
+    const header = { supplierInvoiceNo: invoiceNo, shipType, port, pkg, atd, etd, eta, ata, awb, labDipStatus };
 
     for (const r of targets) {
-      r.set(header);
+      r.set({ ...header, inDate: ata || r.ata || r.inDate || null });
       r.updatedAt = now;
       r.updatedBy = by;
     }
@@ -314,12 +312,12 @@ async function saveReceiving(req, res, next) {
         ata,
         awb,
         labDipStatus,
-        inDate,
+        inDate: ata || null,
         expectedQty: poLine.qty,
         qty: 0,
         createdAt: now,
         createdBy: by,
-        history: [{ at: now, by: by.username, action: 'Created', qty: 0, supplierInvoiceNo: invoiceNo, inDate }],
+        history: [{ at: now, by: by.username, action: 'Created', qty: 0, supplierInvoiceNo: invoiceNo, inDate: ata || null }],
       });
     }
 
