@@ -25,7 +25,7 @@
 
 const crypto = require('crypto');
 const { loadBoms, loadTrackingBom } = require('./bulkPoController');
-const { PurchaseOrder, SHIP_TYPES } = require('../../models/model');
+const { DevelopmentPurchaseOrder, SHIP_TYPES } = require('../../models/model');
 const { HttpError } = require('../userControllers/userController');
 const { EPS, norm, round3, keyOf, bomNoOf, ensureRowIds, withCalcs } = require('../DevelopmentControllers/requirements');
 
@@ -60,7 +60,7 @@ async function getTracking(req, res, next) {
     const rowIds = bom.rows.map((r) => r.rowId);
     const idSet = new Set(rowIds);
 
-    const pos = await PurchaseOrder.find({ status: 'Active', 'lines.rowId': { $in: rowIds } }).sort({ createdAt: 1 }).lean();
+    const pos = await DevelopmentPurchaseOrder.find({ status: 'Active', 'lines.rowId': { $in: rowIds } }).sort({ createdAt: 1 }).lean();
 
     const posByRow = new Map();
     const poList = [];
@@ -158,8 +158,8 @@ async function getTracking(req, res, next) {
 async function saveShipment(req, res, next) {
   try {
     const { poId } = req.body;
-    if (!poId || !PurchaseOrder.base.isValidObjectId(poId)) throw new HttpError(400, 'Select the purchase order of this shipment.');
-    const po = await PurchaseOrder.findById(poId);
+    if (!poId || !DevelopmentPurchaseOrder.base.isValidObjectId(poId)) throw new HttpError(400, 'Select the purchase order of this shipment.');
+    const po = await DevelopmentPurchaseOrder.findById(poId);
     if (!po) throw new HttpError(404, 'Purchase order not found.');
     if (po.status !== 'Active') throw new HttpError(409, 'A cancelled PO cannot have shipments.');
 
@@ -233,8 +233,8 @@ async function saveShipment(req, res, next) {
 async function deleteShipment(req, res, next) {
   try {
     const { poId, shipmentId } = req.params;
-    if (!PurchaseOrder.base.isValidObjectId(poId)) throw new HttpError(404, 'Purchase order not found.');
-    const po = await PurchaseOrder.findById(poId);
+    if (!DevelopmentPurchaseOrder.base.isValidObjectId(poId)) throw new HttpError(404, 'Purchase order not found.');
+    const po = await DevelopmentPurchaseOrder.findById(poId);
     if (!po) throw new HttpError(404, 'Purchase order not found.');
     const idx = po.shipments.findIndex((s) => s.shipmentId === shipmentId);
     if (idx < 0) throw new HttpError(404, 'Shipment not found.');

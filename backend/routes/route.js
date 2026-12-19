@@ -66,18 +66,31 @@ router.get('/po/seasons', authMiddleware, poController.listSeasons);
 router.get('/po/materials', authMiddleware, poController.listMaterials);
 router.get('/po', authMiddleware, poController.listPos);
 router.post('/po', authMiddleware, poController.createPo);
-// Stock adjustment without a new PO: body { stocks: [{ rowId, stockQty }] }.
-router.post('/po/stock', authMiddleware, poController.saveStock);
 // Edit the ordered qty (and unit price) of one line of an active PO.
 router.patch('/po/:id/line', authMiddleware, poController.updatePoLine);
 router.patch('/po/:id/cancel', authMiddleware, poController.cancelPo);
 // Delete: removes the whole PO with all its lines (creator or admin).
 router.delete('/po/:id', authMiddleware, poController.deletePo);
 
+// ---- Development: Stock Management (received material of a style + model + season) ----
+const stockController = require('../controllers/DevelopmentControllers/stockController');
+router.get('/stock/records', authMiddleware, stockController.listStockRecords);
+router.get('/stock/materials', authMiddleware, stockController.listStockMaterials);
+router.post('/stock/complete-season', authMiddleware, stockController.completeSeason);
+
+// ---- Development: Material Receiving Store (receipts against Development POs) ----
+const receivingController = require('../controllers/DevelopmentControllers/receivingController');
+router.get('/receiving/pos', authMiddleware, receivingController.listReceivablePos);
+router.get('/receiving', authMiddleware, receivingController.listReceipts);
+router.post('/receiving', authMiddleware, receivingController.createReceipts);
+router.patch('/receiving/:poId/:receiptId', authMiddleware, receivingController.updateReceipt);
+router.delete('/receiving/:poId/:receiptId', authMiddleware, receivingController.voidReceipt);
+
 // ---- Development: Order Tracking (BOM + POs + shipments) ----
 router.get('/tracking/boms', authMiddleware, trackingController.listTrackingBoms);
 router.get('/tracking', authMiddleware, trackingController.getTracking);
 router.put('/tracking/shipment', authMiddleware, trackingController.saveShipment);
+router.patch('/tracking/receipt', authMiddleware, trackingController.updateReceiptDetails);
 router.delete('/tracking/shipment/:poId/:shipmentId', authMiddleware, trackingController.deleteShipment);
 
 // ---- Sales: Style List (any signed-in user) ----

@@ -22,7 +22,7 @@ const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
 
-const { SalesStyle, Style } = require('../../models/model');
+const { SalesStyle, DevelopmentStyle } = require('../../models/model');
 const { HttpError } = require('../userControllers/userController');
 const { round3 } = require('../DevelopmentControllers/requirements');
 
@@ -163,7 +163,7 @@ async function lookupRdStyle(req, res, next) {
     const season = norm(req.query.season);
     if (!styleNo || !modelCode || !season) return res.json({ matches: [] });
 
-    const found = await Style.find({ styleNo, modelCode, season }).sort({ createdAt: -1 }).lean();
+    const found = await DevelopmentStyle.find({ styleNo, modelCode, season }).sort({ createdAt: -1 }).lean();
     res.json({
       matches: found.map((s) => ({
         id: String(s._id),
@@ -204,7 +204,7 @@ async function searchRdStyles(req, res, next) {
     if (modelCode) filter.modelCode = like(norm(modelCode));
     if (season) filter.season = like(norm(season));
 
-    const styles = await Style.find(filter).sort({ createdAt: -1 }).limit(100).lean();
+    const styles = await DevelopmentStyle.find(filter).sort({ createdAt: -1 }).limit(100).lean();
     res.json({
       styles: styles.map((s) => ({
         id: String(s._id),
@@ -252,9 +252,9 @@ async function checkSalesStyle(req, res, next) {
 
 /** Copies the R&D image, so the new style owns its own file. Null when there is none. */
 async function copyRdImage(rdStyleId) {
-  if (!rdStyleId || !Style.base.isValidObjectId(rdStyleId)) return null;
+  if (!rdStyleId || !DevelopmentStyle.base.isValidObjectId(rdStyleId)) return null;
   try {
-    const rd = await Style.findById(rdStyleId).lean();
+    const rd = await DevelopmentStyle.findById(rdStyleId).lean();
     if (!rd || !rd.image) return null;
     const source = path.join(UPLOAD_DIR, path.basename(rd.image));
     const name = `${crypto.randomUUID()}${path.extname(source)}`;
@@ -283,7 +283,7 @@ async function createStyle(req, res, next) {
     const { fields, rdStyleId } = readFields(req);
 
     // A Sales style can only come from the R&D Style List. The server checks it again.
-    const rdStyle = await Style.findOne({
+    const rdStyle = await DevelopmentStyle.findOne({
       styleNo: norm(fields.styleNo),
       modelCode: norm(fields.modelCode),
       season: norm(fields.season),

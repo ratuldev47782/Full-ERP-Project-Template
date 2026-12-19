@@ -25,7 +25,7 @@
  * on the Development Order Tracking page.
  */
 
-const { SalesStyle, PurchaseOrder, SHIPPING_TERMS, PAYMENT_TERMS } = require('../../models/model');
+const { SalesStyle, DevelopmentPurchaseOrder, SHIPPING_TERMS, PAYMENT_TERMS } = require('../../models/model');
 const { HttpError, isAdmin } = require('../userControllers/userController');
 const { EPS, round3, keyOf, bomNoOf, calcRequired, calcNeed, styleTotals, orderedByRow } = require('../DevelopmentControllers/requirements');
 
@@ -127,7 +127,7 @@ async function applyStocks(stocks) {
 async function nextPoNo() {
   const d = new Date();
   const prefix = `BPO-${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}-`;
-  const last = await PurchaseOrder.findOne({ poNo: new RegExp(`^${prefix}`) }).sort({ poNo: -1 }).select('poNo').lean();
+  const last = await DevelopmentPurchaseOrder.findOne({ poNo: new RegExp(`^${prefix}`) }).sort({ poNo: -1 }).select('poNo').lean();
   const n = last ? Number(last.poNo.slice(prefix.length)) + 1 : 1;
   return `${prefix}${String(n).padStart(4, '0')}`;
 }
@@ -186,7 +186,7 @@ async function listMaterials(req, res, next) {
 
 async function listPos(req, res, next) {
   try {
-    const pos = await PurchaseOrder.find({ orderType: 'Bulk' }).sort({ createdAt: -1 }).lean();
+    const pos = await DevelopmentPurchaseOrder.find({ orderType: 'Bulk' }).sort({ createdAt: -1 }).lean();
     res.json({ pos: pos.map(toClient) });
   } catch (error) {
     next(error);
@@ -283,7 +283,7 @@ async function createPo(req, res, next) {
 
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
-        const po = await PurchaseOrder.create({
+        const po = await DevelopmentPurchaseOrder.create({
           orderType: 'Bulk',
           poNo: await nextPoNo(),
           customer,
@@ -327,8 +327,8 @@ async function saveStock(req, res, next) {
 
 async function findOwnPo(req) {
   const { id } = req.params;
-  if (!PurchaseOrder.base.isValidObjectId(id)) throw new HttpError(404, 'Purchase order not found.');
-  const po = await PurchaseOrder.findById(id);
+  if (!DevelopmentPurchaseOrder.base.isValidObjectId(id)) throw new HttpError(404, 'Purchase order not found.');
+  const po = await DevelopmentPurchaseOrder.findById(id);
   if (!po || po.orderType !== 'Bulk') throw new HttpError(404, 'Purchase order not found.');
   return po;
 }

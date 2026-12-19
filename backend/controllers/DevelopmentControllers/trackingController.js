@@ -2,12 +2,16 @@
  * backend/controllers/DevelopmentControllers/trackingController.js
  *
  * Development Order Tracking: the full BOM of one style record with its purchase
- * orders and shipments (like the SS27 Material Excel sheet).
+ * orders, shipments and Material Receiving Store entries (like the SS27 Material Excel sheet).
  *
  * Data lives in existing collections only (no new collection):
  *   - material rows + stockQty        -> DevelopmentBOM.rows
  *   - PO lines (ordered qty, price)   -> PurchaseOrders.lines
  *   - shipments                       -> PurchaseOrders.shipments (embedded)
+ *   - receiving entries               -> PurchaseOrders.receipts (embedded)
+ *
+ * Shipments and receiving stay separate. Total Received comes from valid (not voided)
+ * receipts only; each receipt entry is returned separately for the tracking page.
  *
  * A shipment belongs to ONE active PO (the "Invoice No" dropdown picks that PO).
  * Its `lines` hold the qty received per BOM rowId, so the shipment columns of the
@@ -24,7 +28,7 @@
  */
 
 const crypto = require('crypto');
-const { Style, DevelopmentBom, PurchaseOrder, SHIP_TYPES } = require('../../models/model');
+const { DevelopmentStyle, DevelopmentBom, DevelopmentPurchaseOrder, SHIP_TYPES } = require('../../models/model');
 const { HttpError } = require('../userControllers/userController');
 const { EPS, norm, round3, keyOf, bomNoOf, ensureRowIds, withCalcs } = require('./requirements');
 
@@ -48,7 +52,7 @@ async function listTrackingBoms(req, res, next) {
   try {
     const [boms, styles] = await Promise.all([
       DevelopmentBom.find().select('bomNo styleNo modelCode season rows.rowId').lean(),
-      Style.find().select('styleNo modelCode season customer brandName colorName orderQty').lean(),
+      DevelopmentStyle.find().select('styleNo modelCode season customer brandName colorName orderQty').lean(),
     ]);
     const byKey = new Map(styles.map((s) => [keyOf(s.styleNo, s.modelCode, s.season), s]));
     const list = boms
@@ -81,18 +85,20 @@ async function getTracking(req, res, next) {
     if (!doc) throw new HttpError(404, 'BOM not found.');
     await ensureRowIds(doc);
 
-    const [bom, style] = await Promise.all([withCalcs(doc.toObject()), Style.findOne(key).lean()]);
+    const [bom, style] = await Promise.all([withCalcs(doc.toObject()), DevelopmentStyle.findOne(key).lean()]);
     const rowIds = bom.rows.map((r) => r.rowId);
     const idSet = new Set(rowIds);
 
-    const pos = await PurchaseOrder.find({ status: 'Active', 'lines.rowId': { $in: rowIds } }).sort({ createdAt: 1 }).lean();
+    const pos = await DevelopmentPurchaseOrder.find({ status: 'Active', 'lines.rowId': { $in: rowIds } }).sort({ createdAt: 1 }).lean();
 
     const posByRow = new Map();
     const poList = [];
     const shipments = [];
+    const receipts = [];
     for (const po of pos) {
       const poId = String(po._id);
       poList.push({ poId, poNo: po.poNo, supplier: po.supplier, shippingTerm: po.shippingTerm || '', paymentTerms: po.paymentTerms || '' });
+      const lineOf = new Map((po.lines || []).map((l) => [l.rowId, l]));
 
       for (const l of po.lines) {
         if (!idSet.has(l.rowId)) continue;
@@ -124,11 +130,56 @@ async function getTracking(req, res, next) {
           otherQty: round3(other.reduce((n, l) => n + l.qty, 0)),
         });
       }
+
+      // Receiving entries (Material Receiving Store): one entry per receipt line.
+      const myReceipts = (po.receipts || []).filter((r) => idSet.has(r.rowId));
+      const valid = myReceipts.filter((r) => !r.voided).sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      const running = new Map();
+      const overOf = new Map(); // receiptId -> part of the entry above the PO qty
+      for (const r of valid) {
+        const lineQty = lineOf.get(r.rowId)?.qty || 0;
+        const before = running.get(r.rowId) || 0;
+        const after = round3(before + r.qty);
+        running.set(r.rowId, after);
+        overOf.set(r.receiptId, round3(Math.max(after - lineQty, 0) - Math.max(before - lineQty, 0)));
+      }
+      for (const r of myReceipts) {
+        const line = lineOf.get(r.rowId) || {};
+        receipts.push({
+          receiptId: r.receiptId,
+          batchId: r.batchId || '',
+          poId,
+          poNo: po.poNo,
+          buyer: r.buyer || po.customer,
+          supplier: po.supplier,
+          rowId: r.rowId,
+          styleNo: r.styleNo || line.styleNo || '',
+          modelCode: r.modelCode || line.modelCode || '',
+          season: r.season || line.season || '',
+          articleCode: r.articleCode || line.articleCode || '',
+          materialName: line.materialName || '',
+          unit: line.unit || '',
+          supplierInvoiceNo: r.supplierInvoiceNo || '',
+          inDate: r.inDate || null,
+          etd: r.etd || null,
+          eta: r.eta || null,
+          ata: r.ata || null,
+          awb: r.awb || '',
+          labDipStatus: r.labDipStatus || '',
+          qty: r.qty,
+          poQty: line.qty || 0,
+          overQty: r.voided ? 0 : overOf.get(r.receiptId) || 0,
+          voided: Boolean(r.voided),
+          voidReason: r.voidReason || '',
+          createdAt: r.createdAt || null,
+        });
+      }
     }
     shipments.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
     shipments.forEach((s, i) => {
       s.no = i + 1;
     });
+    receipts.sort((a, b) => new Date(b.inDate) - new Date(a.inDate) || new Date(b.createdAt) - new Date(a.createdAt));
 
     const rows = bom.rows.map((r) => ({
       rowId: r.rowId,
@@ -167,6 +218,7 @@ async function getTracking(req, res, next) {
       rows,
       pos: poList,
       shipments,
+      receipts,
     });
   } catch (error) {
     next(error);
@@ -183,8 +235,8 @@ async function getTracking(req, res, next) {
 async function saveShipment(req, res, next) {
   try {
     const { poId } = req.body;
-    if (!poId || !PurchaseOrder.base.isValidObjectId(poId)) throw new HttpError(400, 'Select the purchase order of this shipment.');
-    const po = await PurchaseOrder.findById(poId);
+    if (!poId || !DevelopmentPurchaseOrder.base.isValidObjectId(poId)) throw new HttpError(400, 'Select the purchase order of this shipment.');
+    const po = await DevelopmentPurchaseOrder.findById(poId);
     if (!po) throw new HttpError(404, 'Purchase order not found.');
     if (po.status !== 'Active') throw new HttpError(409, 'A cancelled PO cannot have shipments.');
 
@@ -258,8 +310,8 @@ async function saveShipment(req, res, next) {
 async function deleteShipment(req, res, next) {
   try {
     const { poId, shipmentId } = req.params;
-    if (!PurchaseOrder.base.isValidObjectId(poId)) throw new HttpError(404, 'Purchase order not found.');
-    const po = await PurchaseOrder.findById(poId);
+    if (!DevelopmentPurchaseOrder.base.isValidObjectId(poId)) throw new HttpError(404, 'Purchase order not found.');
+    const po = await DevelopmentPurchaseOrder.findById(poId);
     if (!po) throw new HttpError(404, 'Purchase order not found.');
     const idx = po.shipments.findIndex((s) => s.shipmentId === shipmentId);
     if (idx < 0) throw new HttpError(404, 'Shipment not found.');
@@ -271,4 +323,54 @@ async function deleteShipment(req, res, next) {
   }
 }
 
-module.exports = { listTrackingBoms, getTracking, saveShipment, deleteShipment };
+const LAB_DIP_STATUSES = ['Validated', 'Not Validated', 'N/A', 'Pending'];
+
+/**
+ * Update ETD, ETA, ATA, AWB and Lab Dip Status of receiving entries from Order Tracking.
+ * body: { poId, receiptIds: [receiptId], etd?, eta?, ata?, awb?, labDipStatus? }
+ * Voided entries are not edited.
+ */
+async function updateReceiptDetails(req, res, next) {
+  try {
+    const { poId } = req.body;
+    if (!poId || !DevelopmentPurchaseOrder.base.isValidObjectId(poId)) throw new HttpError(400, 'Purchase order not found.');
+    const po = await DevelopmentPurchaseOrder.findById(poId);
+    if (!po || po.orderType === 'Bulk') throw new HttpError(404, 'Purchase order not found.');
+
+    const receiptIds = Array.isArray(req.body.receiptIds) ? req.body.receiptIds.map(String) : [];
+    if (!receiptIds.length) throw new HttpError(400, 'Select the receiving entries to update.');
+    const targets = po.receipts.filter((r) => receiptIds.includes(r.receiptId) && !r.voided);
+    if (!targets.length) throw new HttpError(404, 'No editable receiving entry was found.');
+
+    const etd = req.body.etd !== undefined ? toDateOrNull(req.body.etd, 'ETD') : undefined;
+    const eta = req.body.eta !== undefined ? toDateOrNull(req.body.eta, 'ETA') : undefined;
+    const ata = req.body.ata !== undefined ? toDateOrNull(req.body.ata, 'ATA') : undefined;
+    const awb = req.body.awb !== undefined ? String(req.body.awb || '').trim().slice(0, 120) : undefined;
+    let labDipStatus;
+    if (req.body.labDipStatus !== undefined) {
+      const s = String(req.body.labDipStatus || '').trim();
+      if (s && !LAB_DIP_STATUSES.includes(s)) throw new HttpError(400, 'Select a valid Lab Dip Status.');
+      labDipStatus = s;
+    }
+
+    const by = { userId: req.currentUser._id, username: req.currentUser.username };
+    const now = new Date();
+    for (const r of targets) {
+      if (etd !== undefined) r.etd = etd;
+      if (eta !== undefined) r.eta = eta;
+      if (ata !== undefined) r.ata = ata;
+      if (awb !== undefined) r.awb = awb;
+      if (labDipStatus !== undefined) r.labDipStatus = labDipStatus;
+      r.updatedAt = now;
+      r.updatedBy = by;
+      r.history.push({ at: now, by: by.username, action: 'Edited', qty: r.qty, supplierInvoiceNo: r.supplierInvoiceNo, inDate: r.inDate });
+    }
+    await po.save();
+    res.json({ ok: true, updated: targets.length });
+  } catch (error) {
+    if (error.name === 'ValidationError') return next(new HttpError(400, Object.values(error.errors)[0].message));
+    next(error);
+  }
+}
+
+module.exports = { listTrackingBoms, getTracking, saveShipment, deleteShipment, updateReceiptDetails };

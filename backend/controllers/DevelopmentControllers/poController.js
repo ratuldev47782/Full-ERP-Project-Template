@@ -1,40 +1,40 @@
-// backend/controllers/DevelopmentControllers/poController.js
-
 /**
  * backend/controllers/DevelopmentControllers/poController.js
  *
- * Material Purchase Orders, created straight from the BOMs.
- * One PO = one buyer (customer) + one supplier, with material lines from any
- * number of styles / models / seasons of that buyer.
+ * Material Purchase Orders (Development only; Bulk/MC has its own controller and is untouched).
+ * One PO = one buyer + one supplier, material lines from any number of styles / models / seasons.
  *
- * Before a PO is saved it needs a Shipping Term and Payment Terms.
+ * STOCK (see stockController.js): material received for a style + model + season (NOT by buyer).
+ *   Material of a completed season is free to use in any season (matched by Article Code).
+ *   Per BOM row:
+ *     Required  = Consumption x sample qty x (1 + wastage%)
+ *     Adjusted  = stock reserved by ACTIVE PO lines of this row        (PO line `stockQty`)
+ *     Need      = max(Required - Adjusted, 0)
+ *     Ordered   = PO qty of ACTIVE PO lines of this row                (PO line `qty`)
+ *     Remaining = Need - Ordered
+ *   A PO line covers  stockQty (taken from the pool)  +  qty (to buy).
+ *   Stock is reserved on the server, atomically, when the PO is created. It is returned
+ *   when the PO is cancelled / deleted or when its line total is reduced.
  *
- * The server never trusts quantities or material details from the browser:
- * every line is re-read from the BOM and checked against its Remaining Qty:
- *
- *   Remaining = max(Required - Stock, 0) - Ordered (active POs)
- *
- * Stock is entered here (BOM row `stockQty`). Changing the stock changes the Need to Order.
- * Stock + Ordered can never be more than Required.
- *
- * Cancel rule: only the person who created the PO, or an admin. A cancelled PO
- * stops counting as "ordered", so its quantity becomes available again.
- *
- * Delete rule: same people. The whole PO (all lines, all styles) is removed.
- * A PO that already has shipments cannot be cancelled or deleted: delete its shipments first
- * on the Development Order Tracking page.
+ * Cancel / delete: only the creator or an admin. Blocked while the PO has shipments or valid receipts.
  */
 
-const { Style, DevelopmentBom, PurchaseOrder, SHIPPING_TERMS, PAYMENT_TERMS } = require('../../models/model');
+const mongoose = require('mongoose');
+const crypto = require('crypto');
+const { DevelopmentStyle, DevelopmentBom, DevelopmentPurchaseOrder, SHIPPING_TERMS, PAYMENT_TERMS } = require('../../models/model');
 const { HttpError, isAdmin } = require('../userControllers/userController');
-const { EPS, round3, keyOf, bomNoOf, calcRequired, calcNeed, styleTotals, orderedByRow } = require('./requirements');
+const { EPS, round3, keyOf, bomNoOf, calcRequired, calcNeed, styleTotals, orderedByRow, adjustedByRow } = require('./requirements');
+const stock = require('./stockController');
 
+const MIN_QTY = 0.001; // PO line qty has a minimum of 0.001 in the schema
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 const toClient = ({ _id, ...rest }) => ({ id: String(_id), ...rest });
+const whoIs = (u) => ({ userId: u._id, username: u.username });
 
 /**
  * Every style + model + season of the buyer that has a BOM, with its material rows
- * (only rows of `supplier` when one is given) and Required / Stock / Need / Ordered / Remaining.
+ * (only rows of `supplier` when one is given) and Required / Adjusted / Need / Ordered / Remaining,
+ * plus the shared stock pool of each row (Article Code + Season).
  */
 async function loadGroups(customer, supplier, season = '') {
   const filter = { customer };
@@ -46,16 +46,23 @@ async function loadGroups(customer, supplier, season = '') {
   const found = await DevelopmentBom.find({ styleNo: { $in: styleNos } }).lean();
   const boms = found.filter((b) => totals.has(keyOf(b.styleNo, b.modelCode, b.season)));
 
-  const ordered = await orderedByRow(boms.flatMap((b) => b.rows.map((r) => r.rowId)));
+  const rowIds = boms.flatMap((b) => b.rows.map((r) => r.rowId));
+  const [ordered, adjusted, pools] = await Promise.all([
+    orderedByRow(rowIds),
+    adjustedByRow(rowIds),
+    stock.poolsFor(boms.flatMap((b) => b.rows.map((r) => ({ articleCode: r.articleCode, styleNo: b.styleNo, modelCode: b.modelCode, season: b.season })))),
+  ]);
+
   const groups = [];
   for (const b of boms) {
     const orderQty = totals.get(keyOf(b.styleNo, b.modelCode, b.season)).orderQty;
     const bomNo = b.bomNo || bomNoOf(b.styleNo, b.modelCode, b.season);
     const rowOut = (r) => {
       const requiredQty = calcRequired(r, orderQty);
-      const stockQty = round3(Number(r.stockQty) || 0);
+      const stockQty = adjusted.get(r.rowId) || 0;
       const needQty = calcNeed(requiredQty, stockQty);
       const orderedQty = ordered.get(r.rowId) || 0;
+      const pool = pools.get(stock.poolKeyOf({ styleNo: b.styleNo, modelCode: b.modelCode, season: b.season, articleCode: r.articleCode }));
       return {
         rowId: r.rowId,
         category: r.category,
@@ -73,10 +80,11 @@ async function loadGroups(customer, supplier, season = '') {
         consumption: r.consumption || 0,
         wastage: r.wastage || 0,
         requiredQty,
-        stockQty,
+        stockQty, // already adjusted against active POs
         needQty,
         orderedQty,
         remainingQty: round3(needQty - orderedQty),
+        pool: pool ? stock.summary(pool) : null,
       };
     };
     const bomRows = b.rows.map(rowOut);
@@ -88,70 +96,36 @@ async function loadGroups(customer, supplier, season = '') {
   );
 }
 
-/** rowId -> { bom, row, requiredQty, orderedQty } for any BOM rows (used for stock and qty checks). */
+/** rowId -> { bom, row, requiredQty, orderedQty, adjustedQty } (used when a saved PO line is edited). */
 async function loadRowInfo(rowIds) {
   const ids = [...new Set(rowIds.filter(Boolean))];
   const out = new Map();
   if (!ids.length) return out;
   const boms = await DevelopmentBom.find({ 'rows.rowId': { $in: ids } }).lean();
-  const ordered = await orderedByRow(ids);
+  const [ordered, adjusted] = await Promise.all([orderedByRow(ids), adjustedByRow(ids)]);
   for (const b of boms) {
     const totals = await styleTotals({ styleNo: b.styleNo, modelCode: b.modelCode, season: b.season });
     const orderQty = totals.get(keyOf(b.styleNo, b.modelCode, b.season))?.orderQty || 0;
     for (const r of b.rows) {
-      if (ids.includes(r.rowId)) out.set(r.rowId, { bom: b, row: r, requiredQty: calcRequired(r, orderQty), orderedQty: ordered.get(r.rowId) || 0 });
+      if (ids.includes(r.rowId)) {
+        out.set(r.rowId, { bom: b, row: r, requiredQty: calcRequired(r, orderQty), orderedQty: ordered.get(r.rowId) || 0, adjustedQty: adjusted.get(r.rowId) || 0 });
+      }
     }
   }
   return out;
 }
 
-function readStocks(raw) {
-  const map = new Map();
-  if (raw === undefined || raw === null) return map;
-  if (!Array.isArray(raw)) throw new HttpError(400, 'Invalid stock data.');
-  for (const s of raw) {
-    const v = Number(s.stockQty);
-    if (!s.rowId || Number.isNaN(v) || v < 0) throw new HttpError(400, 'Stock quantity cannot be negative.');
-    map.set(String(s.rowId), round3(v));
-  }
-  return map;
-}
-
-/** Stock + already ordered (+ the qty being ordered now) can never be more than Required. */
-async function checkStocks(stocks, qtyByRow) {
-  const info = await loadRowInfo([...stocks.keys()]);
-  for (const [rowId, stock] of stocks) {
-    const i = info.get(rowId);
-    if (!i) throw new HttpError(404, 'A material in the stock list was not found. Reload and try again.');
-    const need = calcNeed(i.requiredQty, stock);
-    const ordering = qtyByRow.get(rowId) || 0;
-    if (i.orderedQty + ordering > need + EPS) {
-      throw new HttpError(
-        400,
-        `${i.bom.styleNo} / ${i.row.materialName}: stock ${stock} + ordered ${round3(i.orderedQty + ordering)} is more than the BOM required ${i.requiredQty}.`
-      );
-    }
-  }
-}
-
-async function applyStocks(stocks) {
-  for (const [rowId, stockQty] of stocks) {
-    await DevelopmentBom.updateOne({ 'rows.rowId': rowId }, { $set: { 'rows.$.stockQty': stockQty } });
-  }
-}
-
 async function nextPoNo() {
   const d = new Date();
   const prefix = `PO-${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}-`;
-  const last = await PurchaseOrder.findOne({ poNo: new RegExp(`^${prefix}`) }).sort({ poNo: -1 }).select('poNo').lean();
+  const last = await DevelopmentPurchaseOrder.findOne({ poNo: new RegExp(`^${prefix}`) }).sort({ poNo: -1 }).select('poNo').lean();
   const n = last ? Number(last.poNo.slice(prefix.length)) + 1 : 1;
   return `${prefix}${String(n).padStart(4, '0')}`;
 }
 
 async function listCustomers(req, res, next) {
   try {
-    const customers = (await Style.distinct('customer')).filter(Boolean).sort();
-    res.json({ customers });
+    res.json({ customers: (await DevelopmentStyle.distinct('customer')).filter(Boolean).sort() });
   } catch (error) {
     next(error);
   }
@@ -181,8 +155,7 @@ async function listSeasons(req, res, next) {
     const supplier = String(req.query.supplier || '').trim();
     if (!customer) throw new HttpError(400, 'Buyer is required.');
     const groups = await loadGroups(customer, supplier);
-    const seasons = [...new Set(groups.map((g) => g.season).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    res.json({ seasons });
+    res.json({ seasons: [...new Set(groups.map((g) => g.season).filter(Boolean))].sort((a, b) => a.localeCompare(b)) });
   } catch (error) {
     next(error);
   }
@@ -203,7 +176,7 @@ async function listMaterials(req, res, next) {
 
 async function listPos(req, res, next) {
   try {
-    const pos = await PurchaseOrder.find({ orderType: { $ne: 'Bulk' } }).sort({ createdAt: -1 }).lean();
+    const pos = await DevelopmentPurchaseOrder.find({ orderType: { $ne: 'Bulk' } }).sort({ createdAt: -1 }).lean();
     res.json({ pos: pos.map(toClient) });
   } catch (error) {
     next(error);
@@ -216,6 +189,10 @@ const toDateOrNull = (v, label) => {
   if (Number.isNaN(d.getTime())) throw new HttpError(400, `${label} is invalid.`);
   return d;
 };
+
+/* ------------------------------------------------------------------ */
+/* create                                                              */
+/* ------------------------------------------------------------------ */
 
 async function createPo(req, res, next) {
   try {
@@ -237,71 +214,109 @@ async function createPo(req, res, next) {
     if (deliveryDate && deliveryDate < (etd || orderDate)) throw new HttpError(400, 'ETA cannot be before the ETD / order date.');
 
     if (!Array.isArray(req.body.lines) || req.body.lines.length === 0) throw new HttpError(400, 'Add at least one material with an order quantity.');
-    const stocks = readStocks(req.body.stocks);
-    const wanted = new Map();
-    const prices = new Map();
+    const wanted = new Map(); // rowId -> { qty, stock, price }
     for (const l of req.body.lines) {
-      const qty = Number(l.qty);
-      if (!l.rowId || !(qty > 0)) throw new HttpError(400, 'Every line needs a quantity greater than 0.');
-      if (wanted.has(l.rowId)) throw new HttpError(400, 'The same material is listed twice.');
+      const qty = round3(Number(l.qty));
+      const stockWanted = round3(Number(l.stockQty) || 0);
       const price = Number(l.unitPrice) || 0;
+      if (!l.rowId || !(qty > 0)) throw new HttpError(400, 'Every line needs a new PO quantity greater than 0.');
+      if (stockWanted < 0) throw new HttpError(400, 'Stock adjustment cannot be negative.');
       if (price < 0) throw new HttpError(400, 'Unit price cannot be negative.');
-      wanted.set(l.rowId, round3(qty));
-      prices.set(l.rowId, price);
+      if (wanted.has(l.rowId)) throw new HttpError(400, 'The same material is listed twice.');
+      wanted.set(l.rowId, { qty, stock: stockWanted, price });
     }
 
-    // Re-read the BOMs: material details and limits come from the server.
+    // Material details and limits always come from the BOM on the server.
     const season = String(req.body.season || '').trim();
     const groups = await loadGroups(customer, supplier, season);
     const byRow = new Map();
     groups.forEach((g) => g.items.forEach((it) => byRow.set(it.rowId, { g, it })));
 
-    // Stock changes are checked together with the quantities of this PO.
-    for (const rowId of stocks.keys()) {
-      if (!byRow.has(rowId)) throw new HttpError(400, 'A stock row does not belong to this buyer and supplier any more. Reload and try again.');
-    }
-    await checkStocks(stocks, wanted);
-
-    const lines = [];
-    for (const [rowId, qty] of wanted) {
+    const plan = [];
+    for (const [rowId, w] of wanted) {
       const hit = byRow.get(rowId);
       if (!hit) throw new HttpError(400, 'A selected material does not belong to this buyer and supplier any more. Reload and try again.');
       const { g, it } = hit;
-      const stock = stocks.has(rowId) ? stocks.get(rowId) : it.stockQty;
-      const remaining = round3(calcNeed(it.requiredQty, stock) - it.orderedQty);
-      if (qty > remaining + EPS) {
-        throw new HttpError(400, `${g.styleNo} / ${it.materialName}: order qty ${qty} is more than the remaining ${remaining}.`);
+      if (!String(it.articleCode || '').trim()) throw new HttpError(400, `${g.styleNo} / ${it.materialName}: the BOM row has no Article Code. Add it in the BOM first.`);
+      const open = round3(Math.max(it.requiredQty - it.stockQty - it.orderedQty, 0)); // still to cover
+      if (w.qty + w.stock > open + EPS) {
+        throw new HttpError(400, `${g.styleNo} / ${it.materialName}: stock ${w.stock} + PO qty ${w.qty} is more than the remaining ${open}.`);
       }
-      lines.push({
-        bomNo: g.bomNo,
-        styleNo: g.styleNo,
-        modelCode: g.modelCode,
-        season: g.season,
-        rowId,
-        category: it.category,
-        materialName: it.materialName,
-        materialModelCode: it.materialModelCode,
-        materialDescription: it.materialDescription,
-        articleCode: it.articleCode,
-        materialColorName: it.materialColorName,
-        gmtsModel: it.gmtsModel,
-        cuttableWidth: it.cuttableWidth,
-        consumption: it.consumption,
-        wastage: it.wastage,
-        supplier: it.supplier,
-        countryOrigin: it.countryOrigin,
-        size: it.size,
-        unit: it.unit,
-        requiredQty: it.requiredQty,
-        unitPrice: prices.get(rowId) || 0,
-        qty,
-      });
+      plan.push({ g, it, rowId, ...w });
     }
 
-    for (let attempt = 0; attempt < 5; attempt++) {
+    const poId = new mongoose.Types.ObjectId();
+    const by = whoIs(req.currentUser); // never trusted from the browser
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const poNo = await nextPoNo();
+      const reservations = []; // for rollback
       try {
-        const po = await PurchaseOrder.create({
-          poNo: await nextPoNo(),
+        const lines = [];
+        const adjustments = [];
+        for (const p of plan) {
+          const ctx = { by, poId, poNo, buyer: customer, rowId: p.rowId, styleNo: p.g.styleNo, modelCode: p.g.modelCode, season: p.g.season, note: 'PO created' };
+          const poolKey = { styleNo: p.g.styleNo, modelCode: p.g.modelCode, season: p.g.season, articleCode: p.it.articleCode };
+          const before = await stock.getPool(poolKey);
+          let got = 0;
+          let sources = [];
+          if (p.stock > EPS) {
+            const r = await stock.reserve(poolKey, p.stock, ctx, { strict: true });
+            got = r.qty;
+            sources = r.sources;
+            reservations.push({ sources, ctx });
+          }
+          adjustments.push({
+            adjId: crypto.randomUUID(),
+            kind: 'Create',
+            rowId: p.rowId,
+            buyer: customer,
+            articleCode: p.it.articleCode,
+            season: p.g.season,
+            styleNo: p.g.styleNo,
+            modelCode: p.g.modelCode,
+            materialName: p.it.materialName,
+            requiredQty: p.it.requiredQty,
+            poolTotal: before.poolTotal,
+            availableAtCreation: before.available,
+            previouslyAdjusted: before.previouslyAdjusted,
+            adjustedQty: got,
+            remainingAvailable: round3(Math.max(before.available - got, 0)),
+            newPoQty: p.qty,
+            at: new Date(),
+            by: by.username,
+          });
+          lines.push({
+            bomNo: p.g.bomNo,
+            styleNo: p.g.styleNo,
+            modelCode: p.g.modelCode,
+            season: p.g.season,
+            rowId: p.rowId,
+            category: p.it.category,
+            materialName: p.it.materialName,
+            materialModelCode: p.it.materialModelCode,
+            materialDescription: p.it.materialDescription,
+            articleCode: p.it.articleCode,
+            materialColorName: p.it.materialColorName,
+            gmtsModel: p.it.gmtsModel,
+            cuttableWidth: p.it.cuttableWidth,
+            consumption: p.it.consumption,
+            wastage: p.it.wastage,
+            supplier: p.it.supplier,
+            countryOrigin: p.it.countryOrigin,
+            size: p.it.size,
+            unit: p.it.unit,
+            requiredQty: p.it.requiredQty,
+            unitPrice: p.price,
+            qty: p.qty,
+            stockQty: got,
+            stockSources: sources,
+          });
+        }
+
+        const po = await DevelopmentPurchaseOrder.create({
+          _id: poId,
+          poNo,
           customer,
           supplier,
           shippingTerm,
@@ -311,12 +326,14 @@ async function createPo(req, res, next) {
           etd,
           deliveryDate,
           remarks: String(req.body.remarks || '').trim(),
-          registeredBy: { userId: req.currentUser._id, username: req.currentUser.username }, // never trusted from the browser
+          registeredBy: by,
           lines,
+          stockAdjustments: adjustments,
         });
-        await applyStocks(stocks);
         return res.status(201).json({ po: toClient(po.toObject()) });
       } catch (error) {
+        // Whatever failed, give the stock back before anything else happens.
+        for (const r of reservations) await stock.unreserve(r.sources, r.ctx, 'Rollback: PO was not saved').catch(() => {});
         if (error.code === 11000 && error.keyPattern?.poNo) continue; // two people got the same number: take the next
         throw error;
       }
@@ -328,41 +345,67 @@ async function createPo(req, res, next) {
   }
 }
 
-/** Stock adjustment without a new PO: body { stocks: [{ rowId, stockQty }] }. */
-async function saveStock(req, res, next) {
-  try {
-    const stocks = readStocks(req.body.stocks);
-    if (!stocks.size) throw new HttpError(400, 'No stock quantity to save.');
-    await checkStocks(stocks, new Map());
-    await applyStocks(stocks);
-    res.json({ ok: true });
-  } catch (error) {
-    next(error);
-  }
-}
+/* ------------------------------------------------------------------ */
+/* edit / cancel / delete                                              */
+/* ------------------------------------------------------------------ */
 
 async function findOwnPo(req) {
   const { id } = req.params;
-  if (!PurchaseOrder.base.isValidObjectId(id)) throw new HttpError(404, 'Purchase order not found.');
-  const po = await PurchaseOrder.findById(id);
-  if (!po) throw new HttpError(404, 'Purchase order not found.');
+  if (!DevelopmentPurchaseOrder.base.isValidObjectId(id)) throw new HttpError(404, 'Purchase order not found.');
+  const po = await DevelopmentPurchaseOrder.findById(id);
+  if (!po || po.orderType === 'Bulk') throw new HttpError(404, 'Purchase order not found.');
   return po;
 }
 
 const isOwnerOrAdmin = (po, user) => String(po.registeredBy?.userId) === String(user._id) || isAdmin(user);
-const receivedOn = (po, rowId) => round3((po.shipments || []).reduce((n, s) => n + ((s.lines || []).find((l) => l.rowId === rowId)?.qty || 0), 0));
+const validReceipts = (po) => (po.receipts || []).filter((r) => !r.voided);
 
-function assertNoShipments(po, action) {
+function assertNoShipmentsOrReceipts(po, action) {
   if ((po.shipments || []).length) {
     throw new HttpError(409, `${po.poNo} has ${po.shipments.length} shipment${po.shipments.length === 1 ? '' : 's'}. Delete the shipments on Development Order Tracking first, then ${action} the PO.`);
   }
+  const n = validReceipts(po).length;
+  if (n) throw new HttpError(409, `${po.poNo} has ${n} receiving entr${n === 1 ? 'y' : 'ies'}. Void them on Material Receiving Store first, then ${action} the PO.`);
+}
+
+const plainSources = (line) => (line.stockSources || []).map((s) => ({ stockId: s.stockId, bucket: s.bucket, qty: s.qty }));
+
+/** Takes `give` out of the sources, newest first. Returns { keep, take }. */
+function splitSources(sources, give) {
+  const keep = sources.map((s) => ({ ...s }));
+  const take = [];
+  let left = round3(give);
+  for (let i = keep.length - 1; i >= 0 && left > EPS; i -= 1) {
+    const q = round3(Math.min(keep[i].qty, left));
+    take.push({ ...keep[i], qty: q });
+    keep[i].qty = round3(keep[i].qty - q);
+    left = round3(left - q);
+  }
+  return { keep: keep.filter((s) => s.qty > EPS), take };
+}
+
+function mergeSources(a, b) {
+  const out = a.map((s) => ({ ...s }));
+  b.forEach((s) => {
+    const m = out.find((x) => x.stockId === s.stockId && x.bucket === s.bucket);
+    if (m) m.qty = round3(m.qty + s.qty);
+    else out.push({ ...s });
+  });
+  return out;
 }
 
 /**
- * Edit the ordered qty (and unit price) of one line of an ACTIVE PO.
- * The new qty can never be more than the BOM still allows, nor less than what already arrived.
+ * Edit one line of an ACTIVE PO.
+ *   body.totalQty  = new line total (stock adjusted + PO qty). The reservation is recalculated:
+ *     - total goes DOWN: the PO qty is reduced first; stock is returned only when the total is
+ *       smaller than the stock itself (the excess reserved stock).
+ *     - total goes UP:   extra stock is reserved from the pool first; what the pool cannot cover
+ *       becomes extra PO qty.
+ *   body.unitPrice = new unit price.
+ * Every change is written to the PO's stock adjustment history and to the stock ledger.
  */
 async function updatePoLine(req, res, next) {
+  let extra = null;
   try {
     const po = await findOwnPo(req);
     if (!isOwnerOrAdmin(po, req.currentUser)) throw new HttpError(403, 'Only the person who created this PO or an admin can edit it.');
@@ -372,19 +415,74 @@ async function updatePoLine(req, res, next) {
     const line = po.lines.find((l) => l.rowId === rowId);
     if (!line) throw new HttpError(404, 'Material line not found in this PO.');
 
-    if (req.body.qty !== undefined) {
-      const qty = round3(Number(req.body.qty));
-      if (!(qty > 0)) throw new HttpError(400, 'Order quantity must be greater than 0.');
+    let returned = [];
+    let ctx = null;
+
+    if (req.body.totalQty !== undefined) {
+      const total = round3(Number(req.body.totalQty));
+      if (!(total > 0)) throw new HttpError(400, 'Quantity must be greater than 0.');
       const info = (await loadRowInfo([rowId])).get(rowId);
       if (!info) throw new HttpError(404, 'The BOM row of this material no longer exists.');
-      const need = calcNeed(info.requiredQty, Number(info.row.stockQty) || 0);
-      const maxQty = round3(need - (info.orderedQty - line.qty)); // everything except this line is already taken
-      if (qty > maxQty + EPS) {
-        throw new HttpError(400, `${info.bom.styleNo} / ${line.materialName}: order qty ${qty} is more than the allowed ${maxQty} (BOM required ${info.requiredQty}, stock ${round3(Number(info.row.stockQty) || 0)}).`);
+
+      const S = round3(line.stockQty || 0);
+      const Q = round3(line.qty);
+      const D = round3(S + Q);
+      // The most this line may cover = requirement not taken by the other lines of this BOM row.
+      const maxTotal = round3(info.requiredQty - (info.adjustedQty - S) - (info.orderedQty - Q));
+      if (total > maxTotal + EPS) {
+        throw new HttpError(400, `${line.styleNo} / ${line.materialName}: total ${total} is more than the BOM still allows (${maxTotal}).`);
       }
-      const received = receivedOn(po, rowId);
-      if (qty + EPS < received) throw new HttpError(400, `${line.materialName}: ${received} has already been received, so the order qty cannot be lower.`);
-      line.qty = qty;
+
+      const delta = round3(total - D);
+      ctx = { by: whoIs(req.currentUser), poId: po._id, poNo: po.poNo, buyer: po.customer, rowId, styleNo: line.styleNo, modelCode: line.modelCode, season: line.season, note: 'PO quantity changed' };
+      const linePoolKey = { styleNo: line.styleNo, modelCode: line.modelCode, season: line.season, articleCode: line.articleCode };
+      const before = line.articleCode ? await stock.getPool(linePoolKey) : null;
+
+      let newS = S;
+      let newQ = Q;
+      let sources = plainSources(line);
+      if (delta > EPS) {
+        if (!line.articleCode) throw new HttpError(400, 'This line has no Article Code.');
+        const r = await stock.reserve(linePoolKey, delta, ctx); // as much as the pool has
+        extra = { sources: r.sources, ctx };
+        newS = round3(S + r.qty);
+        newQ = round3(Q + delta - r.qty); // what the pool could not cover is bought
+        sources = mergeSources(sources, r.sources);
+      } else if (delta < -EPS) {
+        newQ = Math.max(round3(total - S), MIN_QTY);
+        if (newQ > total) newQ = total;
+        newS = round3(total - newQ);
+        const give = round3(S - newS);
+        if (give > EPS) {
+          const split = splitSources(sources, give);
+          sources = split.keep;
+          returned = split.take;
+        }
+      }
+
+      line.qty = newQ;
+      line.stockQty = newS;
+      line.stockSources = sources;
+      po.stockAdjustments.push({
+        adjId: crypto.randomUUID(),
+        kind: 'Update',
+        rowId,
+        buyer: po.customer,
+        articleCode: line.articleCode,
+        season: line.season,
+        styleNo: line.styleNo,
+        modelCode: line.modelCode,
+        materialName: line.materialName,
+        requiredQty: info.requiredQty,
+        poolTotal: before?.poolTotal || 0,
+        availableAtCreation: before?.available || 0,
+        previouslyAdjusted: before?.previouslyAdjusted || 0,
+        adjustedQty: round3(newS - S), // + reserved more, - returned
+        remainingAvailable: round3(Math.max((before?.available || 0) - (newS - S), 0)),
+        newPoQty: newQ,
+        at: new Date(),
+        by: req.currentUser.username,
+      });
     }
 
     if (req.body.unitPrice !== undefined) {
@@ -393,7 +491,15 @@ async function updatePoLine(req, res, next) {
       line.unitPrice = price;
     }
 
-    await po.save();
+    try {
+      await po.save();
+      extra = null;
+    } catch (error) {
+      if (extra) await stock.unreserve(extra.sources, extra.ctx, 'Rollback: PO line was not saved').catch(() => {});
+      throw error;
+    }
+    if (returned.length) await stock.unreserve(returned, ctx, 'PO quantity reduced');
+
     res.json({ po: toClient(po.toObject()) });
   } catch (error) {
     if (error.name === 'ValidationError') return next(new HttpError(400, Object.values(error.errors)[0].message));
@@ -406,29 +512,61 @@ async function cancelPo(req, res, next) {
     const po = await findOwnPo(req);
     if (!isOwnerOrAdmin(po, req.currentUser)) throw new HttpError(403, 'Only the person who created this PO or an admin can cancel it.');
     if (po.status === 'Cancelled') throw new HttpError(409, 'This PO is already cancelled.');
-    assertNoShipments(po, 'cancel');
+    assertNoShipmentsOrReceipts(po, 'cancel');
+
+    const by = whoIs(req.currentUser);
+    const jobs = [];
+    po.lines.forEach((l) => {
+      const sources = plainSources(l);
+      if (!sources.length) return;
+      jobs.push({ sources, ctx: { by, poId: po._id, poNo: po.poNo, buyer: po.customer, rowId: l.rowId, styleNo: l.styleNo, modelCode: l.modelCode, season: l.season, note: 'PO cancelled' } });
+      po.stockAdjustments.push({
+        adjId: crypto.randomUUID(),
+        kind: 'Cancel',
+        rowId: l.rowId,
+        buyer: po.customer,
+        articleCode: l.articleCode,
+        season: l.season,
+        styleNo: l.styleNo,
+        modelCode: l.modelCode,
+        materialName: l.materialName,
+        requiredQty: l.requiredQty,
+        adjustedQty: -round3(l.stockQty || 0),
+        newPoQty: 0,
+        at: new Date(),
+        by: by.username,
+      });
+      l.stockSources = []; // so the stock can never be returned twice
+    });
 
     po.status = 'Cancelled';
     po.cancelledAt = new Date();
-    await po.save();
+    await po.save(); // status first: if returning stock fails, the stock stays locked instead of being used twice
+    for (const j of jobs) await stock.unreserve(j.sources, j.ctx, 'PO cancelled');
     res.json({ po: toClient(po.toObject()) });
   } catch (error) {
     next(error);
   }
 }
 
-/** Deletes the whole PO (every line, every style). Its quantities become available again. */
+/** Deletes the whole PO. Its stock goes back to the pool; the stock ledger keeps the full story. */
 async function deletePo(req, res, next) {
   try {
     const po = await findOwnPo(req);
     if (!isOwnerOrAdmin(po, req.currentUser)) throw new HttpError(403, 'Only the person who created this PO or an admin can delete it.');
-    assertNoShipments(po, 'delete');
+    assertNoShipmentsOrReceipts(po, 'delete');
+
+    const by = whoIs(req.currentUser);
+    const jobs = po.lines
+      .map((l) => ({ sources: plainSources(l), ctx: { by, poId: po._id, poNo: po.poNo, buyer: po.customer, rowId: l.rowId, styleNo: l.styleNo, modelCode: l.modelCode, season: l.season, note: 'PO deleted' } }))
+      .filter((j) => j.sources.length);
 
     await po.deleteOne();
+    for (const j of jobs) await stock.unreserve(j.sources, j.ctx, 'PO deleted');
     res.json({ ok: true });
   } catch (error) {
     next(error);
   }
 }
 
-module.exports = { listCustomers, listSuppliers, listSeasons, listMaterials, listPos, createPo, saveStock, updatePoLine, cancelPo, deletePo };
+module.exports = { listCustomers, listSuppliers, listSeasons, listMaterials, listPos, createPo, updatePoLine, cancelPo, deletePo };

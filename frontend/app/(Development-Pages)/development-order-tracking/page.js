@@ -34,6 +34,7 @@ const BANDS = [
 const API = `${API_URL}/api`;
 const CATEGORIES = ['Fabric', 'Accessories', 'Print & Embroidery', 'Packing', 'Others'];
 const SHIP_TYPES = ['LCL', 'FCL', 'AIR', 'COURIER', 'TRUCK']; // TODO: confirm with the backend list in model.js
+const LAB_DIP_STATUSES = ['Validated', 'Not Validated', 'N/A', 'Pending'];
 const EPS = 0.0005;
 
 // column widths, in the same order as the cells are drawn
@@ -44,6 +45,7 @@ const W_PONO = 120; // one column per PO number
 const W_PO = [90, 100, 100]; // PO qty, Remaining, PO value
 const W_RES = [100, 110, 100, 100, 100, 130]; // Total received, Last in-house, Balance, In hand, Gmts possible, Status
 const W_SHIP = 150;
+const W_RECV = 145; // one read-only column per receiving entry (Material Receiving Store)
 const W_ADD = 90;
 
 const round3 = (n) => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
@@ -87,6 +89,8 @@ function Tracking({ user }) {
   const [drafts, setDrafts] = useState({}); // shipmentId -> { h: header edits, q: qty edits }
   const [newShips, setNewShips] = useState([]); // shipment columns not saved yet
   const [busy, setBusy] = useState(null); // shipmentId being saved / deleted
+  const [recvDrafts, setRecvDrafts] = useState({}); // receiving column key -> { etd, eta, ata, awb, labDipStatus }
+  const [recvBusy, setRecvBusy] = useState(null); // receiving column key being saved
 
   const call = useCallback(
     async (url, opts = {}) => {
@@ -98,7 +102,7 @@ function Tracking({ user }) {
     [user]
   );
 
-  const hasUnsaved = Object.keys(drafts).length > 0 || newShips.length > 0;
+  const hasUnsaved = Object.keys(drafts).length > 0 || newShips.length > 0 || Object.keys(recvDrafts).length > 0;
 
   useEffect(() => {
     if (!hasUnsaved) return undefined;
@@ -149,6 +153,7 @@ function Tracking({ user }) {
     setData(null);
     setDrafts({});
     setNewShips([]);
+    setRecvDrafts({});
     setMessage(null);
     setQuery('');
     await load(b);
@@ -192,6 +197,16 @@ function Tracking({ user }) {
       return next;
     });
 
+  // receiving column header fields (ETD, ETA, ATA, AWB, Lab Dip Status)
+  const recvHead = (rc) => ({ ...rc, ...(recvDrafts[rc.key] || {}) });
+  const setRecvHead = (key, field, val) => setRecvDrafts((d) => ({ ...d, [key]: { ...(d[key] || {}), [field]: val } }));
+  const dropRecvDraft = (key) =>
+    setRecvDrafts((d) => {
+      const next = { ...d };
+      delete next[key];
+      return next;
+    });
+
   const addShipment = () => {
     const id = `new-${Date.now()}`;
     setNewShips((n) => [...n, { shipmentId: id, poId: '', poNo: '', shipType: '', port: '', blNo: '', pkg: '', atd: '', eta: '', inDate: '', invoiceNo: '', qtys: {}, otherQty: 0 }]);
@@ -204,15 +219,15 @@ function Tracking({ user }) {
 
   /* ---------- per material: the right-hand side of the Excel sheet ---------- */
   const calc = (row) => {
+    // Received = valid (not voided) entries of the Material Receiving Store.
+    // Shipments stay separate and only carry the logistics information.
     let received = 0;
     let lastIn = '';
-    ships.forEach((s) => {
-      const qty = Number(qtyOf(s, row.rowId)) || 0;
-      if (qty > 0) {
-        received += qty;
-        const d = toInput(head(s).inDate);
-        if (d && d > lastIn) lastIn = d;
-      }
+    (data?.receipts || []).forEach((r) => {
+      if (r.rowId !== row.rowId || r.voided) return;
+      received += Number(r.qty) || 0;
+      const d = toInput(r.inDate);
+      if (d && d > lastIn) lastIn = d;
     });
     received = round3(received);
     const balance = round3(Math.max(row.orderedQty - received, 0));
@@ -233,6 +248,59 @@ function Tracking({ user }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data, drafts, newShips]
   );
+
+  // Receiving entries of the Material Receiving Store, one column per receiving entry
+  // (one PO + supplier invoice + in date submission). Shown inside "4. Shipment & receive".
+  const receivingCols = useMemo(() => {
+    const map = new Map();
+    for (const r of data?.receipts || []) {
+      const key = r.batchId || `${r.poId}|${r.supplierInvoiceNo}|${toInput(r.inDate)}`;
+      let c = map.get(key);
+      if (!c) {
+        c = {
+          key,
+          poId: r.poId,
+          poNo: r.poNo,
+          invoiceNo: r.supplierInvoiceNo,
+          inDate: r.inDate,
+          etd: r.etd || '',
+          eta: r.eta || '',
+          ata: r.ata || '',
+          awb: r.awb || '',
+          labDipStatus: r.labDipStatus || '',
+          receiptIds: [],
+          hasValid: false,
+          lines: {},
+          allVoided: true,
+          createdAt: r.createdAt,
+        };
+        map.set(key, c);
+      }
+      if (!r.voided) {
+        c.receiptIds.push(r.receiptId);
+        if (!c.hasValid) {
+          c.hasValid = true;
+          c.etd = r.etd || '';
+          c.eta = r.eta || '';
+          c.ata = r.ata || '';
+          c.awb = r.awb || '';
+          c.labDipStatus = r.labDipStatus || '';
+        }
+      }
+      const prev = c.lines[r.rowId];
+      if (prev) {
+        prev.qty = round3(prev.qty + (Number(r.qty) || 0));
+        prev.overQty = round3((prev.overQty || 0) + (r.overQty || 0));
+      } else {
+        c.lines[r.rowId] = { receiptId: r.receiptId, qty: Number(r.qty) || 0, overQty: r.overQty || 0, poQty: r.poQty || 0, voided: Boolean(r.voided), voidReason: r.voidReason || '' };
+      }
+      if (!r.voided) c.allVoided = false;
+      if (new Date(r.inDate) > new Date(c.inDate)) c.inDate = r.inDate;
+    }
+    return [...map.values()].sort(
+      (a, b) => new Date(a.inDate) - new Date(b.inDate) || new Date(a.createdAt) - new Date(b.createdAt)
+    );
+  }, [data]);
 
   const totalValue = [...calcs.values()].reduce((n, c) => n + c.value, 0);
   const statusCount = useMemo(() => {
@@ -287,6 +355,35 @@ function Tracking({ user }) {
     }
   };
 
+  const saveReceiving = async (rc) => {
+    if (!rc.receiptIds?.length) return setMessage({ type: 'error', text: 'No valid receiving entry to update.' });
+    const h = recvHead(rc);
+    setRecvBusy(rc.key);
+    setMessage(null);
+    try {
+      await call('/tracking/receipt', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          poId: rc.poId,
+          receiptIds: rc.receiptIds,
+          etd: toInput(h.etd) || null,
+          eta: toInput(h.eta) || null,
+          ata: toInput(h.ata) || null,
+          awb: h.awb || '',
+          labDipStatus: h.labDipStatus || '',
+        }),
+      });
+      dropRecvDraft(rc.key);
+      setMessage({ type: 'ok', text: `Receiving details saved (${rc.poNo} · Invoice ${rc.invoiceNo || '—'}).` });
+      await load(sel);
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message });
+    } finally {
+      setRecvBusy(null);
+    }
+  };
+
   const removeShip = async (s) => {
     if (s.isNew) {
       setNewShips((n) => n.filter((x) => x.shipmentId !== s.shipmentId));
@@ -313,8 +410,9 @@ function Tracking({ user }) {
   const byCat = CATEGORIES.map((cat) => ({ cat, items: rows.filter((r) => r.category === cat) })).filter((g) => g.items.length);
   const poNos = useMemo(() => [...(data?.pos || [])].sort((a, b) => a.poNo.localeCompare(b.poNo)), [data]);
   const wFixed = [...W_MAT, ...W_REQ, ...W_STOCK, ...W_RES];
-  const tableWidth = wFixed.reduce((n, w) => n + w, 0) + W_PO.reduce((n, w) => n + w, 0) + poNos.length * W_PONO + ships.length * W_SHIP + W_ADD;
-  const totalCols = wFixed.length + W_PO.length + poNos.length + ships.length + 1;
+  const tableWidth =
+    wFixed.reduce((n, w) => n + w, 0) + W_PO.reduce((n, w) => n + w, 0) + poNos.length * W_PONO + ships.length * W_SHIP + receivingCols.length * W_RECV + W_ADD;
+  const totalCols = wFixed.length + W_PO.length + poNos.length + ships.length + receivingCols.length + 1;
   const b = data?.bom;
 
   return (
@@ -429,6 +527,7 @@ function Tracking({ user }) {
                   {poNos.map((p) => <col key={p.poId} style={{ width: W_PONO }} />)}
                   {W_PO.map((w, i) => <col key={`p${i}`} style={{ width: w }} />)}
                   {ships.map((s) => <col key={s.shipmentId} style={{ width: W_SHIP }} />)}
+                  {receivingCols.map((rc) => <col key={rc.key} style={{ width: W_RECV }} />)}
                   <col style={{ width: W_ADD }} />
                   {W_RES.map((w, i) => <col key={`r${i}`} style={{ width: w }} />)}
                 </colgroup>
@@ -439,7 +538,7 @@ function Tracking({ user }) {
                     <th colSpan={W_REQ.length} className={`${th} ${BANDS[1]} !text-xs`}>2. Requirement</th>
                     <th colSpan={W_STOCK.length} className={`${th} ${BANDS[5]} !text-xs`}>Stock</th>
                     <th colSpan={poNos.length + W_PO.length} className={`${th} ${BANDS[2]} !text-xs`}>3. Purchase (PO)</th>
-                    <th colSpan={ships.length + 1} className={`${th} ${BANDS[3]} !text-xs`}>4. Shipment &amp; receive</th>
+                    <th colSpan={ships.length + receivingCols.length + 1} className={`${th} ${BANDS[3]} !text-xs`}>4. Shipment &amp; receive</th>
                     <th colSpan={W_RES.length} className={`${th} ${BANDS[4]} !text-xs`}>5. Store &amp; result</th>
                   </tr>
                   <tr>
@@ -507,6 +606,55 @@ function Tracking({ user }) {
                               {s.isNew ? <X className="h-3 w-3" aria-hidden="true" /> : <Trash2 className="h-3 w-3" aria-hidden="true" />}
                             </button>
                           </div>
+                        </th>
+                      );
+                    })}
+                    {receivingCols.map((rc, i) => {
+                      const h = recvHead(rc);
+                      const dirty = Boolean(recvDrafts[rc.key]);
+                      const locked = rc.allVoided || !rc.receiptIds?.length;
+                      return (
+                        <th key={rc.key} className={`border border-zinc-300 p-1 text-left align-top font-normal ${rc.allVoided ? 'bg-zinc-100' : dirty ? 'bg-amber-50' : 'bg-amber-50'}`}>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className={`whitespace-nowrap text-[11px] font-bold ${rc.allVoided ? 'text-zinc-500 line-through' : 'text-amber-900'}`}>Receiving {i + 1}</span>
+                            {rc.allVoided ? <span className="text-[9px] font-bold text-zinc-500">Voided</span> : null}
+                          </div>
+                          <p className="mt-0.5 truncate text-[9px] leading-tight text-zinc-700" title={rc.poNo}><span className="font-bold">PO</span> {rc.poNo}</p>
+                          <p className="truncate text-[9px] leading-tight text-zinc-700" title={rc.invoiceNo}><span className="font-bold">Invoice</span> {rc.invoiceNo || '—'}</p>
+                          <HF label="ETD" title="Estimated departure">
+                            <input type="date" value={toInput(h.etd)} disabled={locked} onChange={(e) => setRecvHead(rc.key, 'etd', e.target.value)} className={`${hIn} tabular-nums`} />
+                          </HF>
+                          <HF label="ETA" title="Estimated arrival">
+                            <input type="date" value={toInput(h.eta)} disabled={locked} onChange={(e) => setRecvHead(rc.key, 'eta', e.target.value)} className={`${hIn} tabular-nums`} />
+                          </HF>
+                          <HF label="ATA" title="Actual arrival">
+                            <input type="date" value={toInput(h.ata)} disabled={locked} onChange={(e) => setRecvHead(rc.key, 'ata', e.target.value)} className={`${hIn} tabular-nums`} />
+                          </HF>
+                          <HF label="AWB" title="AWB No">
+                            <input value={h.awb || ''} disabled={locked} onChange={(e) => setRecvHead(rc.key, 'awb', e.target.value)} className={hIn} />
+                          </HF>
+                          <HF label="Lab Dip" title="Lab Dip Status">
+                            <select value={h.labDipStatus || ''} disabled={locked} onChange={(e) => setRecvHead(rc.key, 'labDipStatus', e.target.value)} className={hIn} aria-label="Lab Dip Status">
+                              <option value="" />
+                              {LAB_DIP_STATUSES.map((s) => <option key={s}>{s}</option>)}
+                            </select>
+                          </HF>
+                          <p className="whitespace-nowrap text-[9px] leading-tight text-zinc-700 tabular-nums"><span className="font-bold">In Date</span> {fmtDate(rc.inDate)}</p>
+                          {!locked ? (
+                            <div className="mt-1 flex gap-1">
+                              <button type="button" onClick={() => saveReceiving(rc)} disabled={!dirty || recvBusy === rc.key} className={`${btnPrimary} flex-1 !py-0.5 !text-[10px] !font-bold`}>
+                                <span className="inline-flex items-center gap-1">
+                                  {recvBusy === rc.key ? <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Save className="h-3 w-3" aria-hidden="true" />}
+                                  Save
+                                </span>
+                              </button>
+                              {dirty ? (
+                                <button type="button" onClick={() => dropRecvDraft(rc.key)} disabled={recvBusy === rc.key} aria-label={`Discard changes of receiving ${i + 1}`} className={`${btnDanger} !px-1.5 !py-0.5`}>
+                                  <X className="h-3 w-3" aria-hidden="true" />
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : null}
                         </th>
                       );
                     })}
@@ -581,6 +729,22 @@ function Tracking({ user }) {
                                     placeholder="0"
                                     className={`${qtyIn} ${over ? 'text-red-700' : ''}`}
                                   />
+                                </td>
+                              );
+                            })}
+                            {receivingCols.map((rc) => {
+                              const e = rc.lines[r.rowId];
+                              if (!e) return <td key={rc.key} className={`${td} bg-zinc-50 text-center text-zinc-300`}>–</td>;
+                              const over = !e.voided && e.overQty > EPS;
+                              return (
+                                <td
+                                  key={rc.key}
+                                  className={`${num} ${e.voided ? 'text-zinc-400' : over ? 'font-semibold text-red-700' : 'font-semibold text-amber-900'}`}
+                                  title={e.voided ? `Voided${e.voidReason ? `: ${e.voidReason}` : ''}` : `${rc.poNo} · Invoice ${rc.invoiceNo} · PO qty ${fmtQty(e.poQty)}`}
+                                >
+                                  <span className={e.voided ? 'line-through' : ''}>{fmtQty(e.qty)} {r.unit}</span>
+                                  {over ? <span className="block text-[9px] font-semibold text-red-700">Over +{fmtQty(e.overQty)}</span> : null}
+                                  {e.voided ? <span className="block text-[9px] text-zinc-500">Voided</span> : null}
                                 </td>
                               );
                             })}

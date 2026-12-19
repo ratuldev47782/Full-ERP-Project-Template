@@ -23,7 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const { Style } = require('../../models/model');
+const { DevelopmentStyle } = require('../../models/model');
 const { HttpError } = require('../userControllers/userController');
 
 // frontend/public/Tackpack/ (project root -> frontend -> public -> Tackpack)
@@ -73,8 +73,8 @@ async function removeUploadDir(uploadId) {
 }
 
 async function loadStyle(id) {
-  if (!Style.base.isValidObjectId(id)) throw new HttpError(404, 'Style not found.');
-  const style = await Style.findById(id);
+  if (!DevelopmentStyle.base.isValidObjectId(id)) throw new HttpError(404, 'Style not found.');
+  const style = await DevelopmentStyle.findById(id);
   if (!style) throw new HttpError(404, 'Style not found.');
   return style;
 }

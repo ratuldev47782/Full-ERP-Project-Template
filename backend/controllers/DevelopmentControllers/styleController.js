@@ -18,7 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
 
-const { Style, DevelopmentBom, PurchaseOrder } = require('../../models/model');
+const { DevelopmentStyle, DevelopmentBom, DevelopmentPurchaseOrder } = require('../../models/model');
 const { HttpError, isAdmin } = require('../userControllers/userController');
 const { norm, keyOf, fmtList, usageOf } = require('./requirements');
 const { renameTackpackForStyle, removeTackpackFile } = require('./tackpackController');
@@ -98,11 +98,11 @@ const mapSaveError = (error) => {
 async function listStyles(req, res, next) {
   try {
     const [styles, boms, poGroups] = await Promise.all([
-      Style.find().sort({ createdAt: -1 }).lean(),
+      DevelopmentStyle.find().sort({ createdAt: -1 }).lean(),
       DevelopmentBom.aggregate([
         { $project: { styleNo: 1, modelCode: 1, season: 1, n: { $size: { $ifNull: ['$rows', []] } } } },
       ]),
-      PurchaseOrder.aggregate([
+      DevelopmentPurchaseOrder.aggregate([
         { $match: { orderType: { $ne: 'Bulk' } } },
         { $unwind: '$lines' },
         {
@@ -138,10 +138,10 @@ async function checkStyle(req, res, next) {
     const modelCode = norm(req.query.modelCode);
     const season = norm(req.query.season);
     const excludeId = String(req.query.excludeId || '').trim();
-    const notSelf = excludeId && Style.base.isValidObjectId(excludeId) ? { _id: { $ne: excludeId } } : {}; // editing: ignore itself
+    const notSelf = excludeId && DevelopmentStyle.base.isValidObjectId(excludeId) ? { _id: { $ne: excludeId } } : {}; // editing: ignore itself
 
-    const count = styleNo ? await Style.countDocuments({ styleNo, ...notSelf }) : 0;
-    const duplicate = styleNo && modelCode && season ? Boolean(await Style.exists({ styleNo, modelCode, season, ...notSelf })) : false;
+    const count = styleNo ? await DevelopmentStyle.countDocuments({ styleNo, ...notSelf }) : 0;
+    const duplicate = styleNo && modelCode && season ? Boolean(await DevelopmentStyle.exists({ styleNo, modelCode, season, ...notSelf })) : false;
     res.json({ count, duplicate });
   } catch (error) {
     next(error);
@@ -153,7 +153,7 @@ async function createStyle(req, res, next) {
   try {
     const { fields } = readFields(req);
 
-    const style = await Style.create({
+    const style = await DevelopmentStyle.create({
       ...fields,
       registeredBy: { userId: req.currentUser._id, username: req.currentUser.username }, // never trusted from the browser
       image: newImage,
@@ -170,9 +170,9 @@ async function updateStyle(req, res, next) {
   const newImage = req.file ? `/uploads/${req.file.filename}` : null;
   try {
     const { id } = req.params;
-    if (!Style.base.isValidObjectId(id)) throw new HttpError(404, 'Style not found.');
+    if (!DevelopmentStyle.base.isValidObjectId(id)) throw new HttpError(404, 'Style not found.');
 
-    const style = await Style.findById(id);
+    const style = await DevelopmentStyle.findById(id);
     if (!style) throw new HttpError(404, 'Style not found.');
 
     const isOwner = String(style.registeredBy?.userId) === String(req.currentUser._id);
@@ -215,9 +215,9 @@ async function updateStyle(req, res, next) {
 async function deleteStyle(req, res, next) {
   try {
     const { id } = req.params;
-    if (!Style.base.isValidObjectId(id)) throw new HttpError(404, 'Style not found.');
+    if (!DevelopmentStyle.base.isValidObjectId(id)) throw new HttpError(404, 'Style not found.');
 
-    const style = await Style.findById(id);
+    const style = await DevelopmentStyle.findById(id);
     if (!style) throw new HttpError(404, 'Style not found.');
 
     const isOwner = String(style.registeredBy?.userId) === String(req.currentUser._id);

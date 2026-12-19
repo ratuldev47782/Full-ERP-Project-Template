@@ -18,7 +18,7 @@
  */
 
 const crypto = require('crypto');
-const { Style, DevelopmentBom, PurchaseOrder } = require('../../models/model');
+const { DevelopmentStyle, DevelopmentBom, DevelopmentPurchaseOrder } = require('../../models/model');
 
 const EPS = 0.0005;
 const norm = (v) => String(v || '').trim().toUpperCase();
@@ -39,7 +39,7 @@ const fmtList = (items, max = 5) => items.slice(0, max).join(', ') + (items.leng
 
 /** Sample qty per style no + model code + season. `filter` is a Style query. */
 async function styleTotals(filter = {}) {
-  const styles = await Style.find(filter).select('styleNo modelCode season orderQty').lean();
+  const styles = await DevelopmentStyle.find(filter).select('styleNo modelCode season orderQty').lean();
   const map = new Map();
   for (const s of styles) {
     const k = keyOf(s.styleNo, s.modelCode, s.season);
@@ -54,7 +54,7 @@ async function styleTotals(filter = {}) {
 async function orderedByRow(rowIds) {
   const ids = rowIds.filter(Boolean);
   if (!ids.length) return new Map();
-  const agg = await PurchaseOrder.aggregate([
+  const agg = await DevelopmentPurchaseOrder.aggregate([
     { $match: { status: 'Active', 'lines.rowId': { $in: ids } } },
     { $unwind: '$lines' },
     { $match: { 'lines.rowId': { $in: ids } } },
@@ -63,11 +63,24 @@ async function orderedByRow(rowIds) {
   return new Map(agg.map((a) => [a._id, round3(a.qty)]));
 }
 
+/** rowId -> stock qty reserved on active POs (PO line `stockQty`). */
+async function adjustedByRow(rowIds) {
+  const ids = rowIds.filter(Boolean);
+  if (!ids.length) return new Map();
+  const agg = await DevelopmentPurchaseOrder.aggregate([
+    { $match: { status: 'Active', orderType: { $ne: 'Bulk' }, 'lines.rowId': { $in: ids } } },
+    { $unwind: '$lines' },
+    { $match: { 'lines.rowId': { $in: ids } } },
+    { $group: { _id: '$lines.rowId', stockQty: { $sum: { $ifNull: ['$lines.stockQty', 0] } } } },
+  ]);
+  return new Map(agg.map((a) => [a._id, round3(a.stockQty)]));
+}
+
 /** rowId -> [{ poNo, qty }] on active POs, sorted by PO no. Its sum equals orderedByRow. */
 async function poBreakdownByRow(rowIds) {
   const ids = rowIds.filter(Boolean);
   if (!ids.length) return new Map();
-  const agg = await PurchaseOrder.aggregate([
+  const agg = await DevelopmentPurchaseOrder.aggregate([
     { $match: { status: 'Active', 'lines.rowId': { $in: ids } } },
     { $unwind: '$lines' },
     { $match: { 'lines.rowId': { $in: ids } } },
@@ -93,7 +106,7 @@ async function usageOf(styleNo, modelCode, season) {
   const key = { styleNo: norm(styleNo), modelCode: norm(modelCode), season: norm(season) };
   const [bom, poNos] = await Promise.all([
     DevelopmentBom.findOne(key).select('rows.rowId').lean(),
-    PurchaseOrder.distinct('poNo', { orderType: { $ne: 'Bulk' }, lines: { $elemMatch: key } }),
+    DevelopmentPurchaseOrder.distinct('poNo', { orderType: { $ne: 'Bulk' }, lines: { $elemMatch: key } }),
   ]);
   return { hasBom: Boolean(bom), bomRows: bom ? bom.rows.length : 0, poNos: poNos.sort() };
 }
@@ -142,6 +155,7 @@ module.exports = {
   calcNeed,
   styleTotals,
   orderedByRow,
+  adjustedByRow,
   poBreakdownByRow,
   usageOf,
   ensureRowIds,

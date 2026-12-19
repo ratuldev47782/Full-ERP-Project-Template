@@ -20,7 +20,7 @@
  */
 
 const crypto = require('crypto');
-const { Style, DevelopmentBom } = require('../../models/model');
+const { DevelopmentStyle, DevelopmentBom } = require('../../models/model');
 const { HttpError, isAdmin } = require('../userControllers/userController');
 const { norm, bomNoOf, fmtList, orderedByRow, ensureRowIds, withCalcs, usageOf } = require('./requirements');
 
@@ -72,7 +72,7 @@ async function saveBom(req, res, next) {
     if (!Array.isArray(req.body.rows)) throw new HttpError(400, 'Invalid BOM data.');
 
     // The BOM must belong to a registered development style.
-    if (!(await Style.exists(key))) throw new HttpError(404, 'Style not found.');
+    if (!(await DevelopmentStyle.exists(key))) throw new HttpError(404, 'Style not found.');
 
     let doc = await DevelopmentBom.findOne(key);
     if (!doc) {

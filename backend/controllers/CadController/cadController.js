@@ -16,7 +16,7 @@
  * No role check: every signed-in user can work with these records.
  */
 
-const { SalesStyle, Style } = require('../../models/model');
+const { SalesStyle, DevelopmentStyle } = require('../../models/model');
 const { HttpError } = require('../userControllers/userController');
 const { round3, orderedByRow, norm } = require('../DevelopmentControllers/requirements');
 
@@ -173,7 +173,7 @@ async function listCadTackpacks(req, res, next) {
     if (modelCode) filter.modelCode = like(norm(modelCode));
     if (season) filter.season = like(norm(season));
 
-    const styles = await Style.find(filter).sort({ 'cad.sentAt': -1 }).lean();
+    const styles = await DevelopmentStyle.find(filter).sort({ 'cad.sentAt': -1 }).lean();
     const tackpacks = styles.map((s) => ({
       styleId: String(s._id),
       styleNo: s.styleNo,

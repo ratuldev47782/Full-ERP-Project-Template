@@ -25,6 +25,8 @@ const DEVELOPMENT_LINKS = [
   { href: '/rd-style-list', label: 'R&D Style List', icon: FlaskConical },
   { href: '/bom-registration', label: 'Development BOM', icon: ClipboardList },
   { href: '/purchase-order', label: 'Material POs', icon: ArrowDownUp },
+  { href: '/material-receiving-store', label: 'Material Receiving Store', icon: ArrowDownUp },
+  { href: '/stock-management', label: 'Stock Management', icon: ArrowDownUp },
   { href: '/development-order-tracking', label: 'Order Tracking', icon: ArrowDownUp }
 ];
 

@@ -16,6 +16,7 @@ const fs = require('fs');
 const express = require('express');
 const cors = require('cors');
 
+const mongoose = require('mongoose');
 const { connectDB, disconnectDB } = require('./config/db');
 const routes = require('./routes/route');
 const { HttpError } = require('./controllers/userControllers/userController');
@@ -84,6 +85,41 @@ app.use((error, req, res, next) => {
 /** Connect to MongoDB first, then start accepting requests. */
 async function start() {
   await connectDB();
+
+  // One-time rename: Development collections now start with "Development".
+  // Existing documents are kept: the old collection is renamed when the new one is empty/missing.
+  try {
+    const db = mongoose.connection.db;
+    const names = (await db.listCollections().toArray()).map((c) => c.name);
+    const renames = [
+      ['r&d-Styles', 'DevelopmentStyles'],
+      ['PurchaseOrders', 'DevelopmentPurchaseOrders'],
+      ['MaterialStock', 'DevelopmentMaterialStock'],
+    ];
+    for (const [from, to] of renames) {
+      if (!names.includes(from)) continue;
+      if (names.includes(to)) {
+        const count = await db.collection(to).countDocuments();
+        if (count > 0) continue; // new collection already has data: do not overwrite
+        await db.collection(to).drop();
+      }
+      await db.collection(from).renameCollection(to);
+      console.log(`[migrate] collection ${from} -> ${to}`);
+    }
+  } catch (e) {
+    console.error('[migrate] collection rename failed:', e.message);
+  }
+
+  // Stock is now per style + model + season + article code (received material).
+  // Remove the old articleCode + season unique index and sync received quantities once at start.
+  try {
+    const { DevelopmentMaterialStock } = require('./models/model');
+    const stockController = require('./controllers/DevelopmentControllers/stockController');
+    await DevelopmentMaterialStock.collection.dropIndex('articleCode_1_season_1').catch(() => {});
+    await stockController.syncStockFromReceipts().catch((e) => console.error('[stock] sync failed:', e.message));
+  } catch (e) {
+    console.error('[stock] start sync failed:', e.message);
+  }
 
   const server = app.listen(PORT, () => {
     console.log(`API running on http://localhost:${PORT}`);

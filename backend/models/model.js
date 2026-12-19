@@ -71,7 +71,7 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  *                 { branch, floor, department, role }
  * createdAt       registration timestamp (Mongoose timestamps)
  *
- * 2) r&d-Styles  (R&D Style List)
+ * 2) DevelopmentStyles  (R&D Style List)
  * -------------------------------
  * _id             ObjectId (sent to the browser as `id`)
  * customer, brandName, buyerDeveloper, hkdDeveloper
@@ -99,7 +99,7 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  *                 updates the same record instead of making a duplicate.
  * createdAt       creation timestamp
  *
- * Mongo collection name: 'r&d-Styles' (model name: Style).
+ * Mongo collection name: 'DevelopmentStyles' (model name: DevelopmentStyle).
  * A style is identified by styleNo + modelCode + season. The same style no and
  * model code can be registered again in a different season.
  * Delete rule: a style can only be deleted when it has no PO and no BOM
@@ -125,7 +125,7 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  * One BOM per style record: key = styleNo + modelCode + season.
  * Rows are embedded: no $lookup needed.
  *
- * 4) PurchaseOrders  (Material Purchase Orders)
+ * 4) DevelopmentPurchaseOrders  (Material Purchase Orders)
  * ---------------------------------------------
  * _id             ObjectId (sent to the browser as `id`)
  * poNo            unique, e.g. PO-2611-0001
@@ -140,7 +140,7 @@ ADDING, MODIFYING, OR CREATING DATABASE COLLECTIONS.
  *                 requiredQty (snapshot), qty }
  * createdAt
  *
- * Mongo collection name: 'PurchaseOrders' (model name: PurchaseOrder).
+ * Mongo collection name: 'DevelopmentPurchaseOrders' (model name: DevelopmentPurchaseOrder).
  * One PO spans many styles / models, so it cannot live inside one BOM or style
  * document. Lines are embedded: no $lookup needed.
  * "Ordered qty" is never stored; it is summed from the lines of Active POs.
@@ -233,7 +233,14 @@ const registeredBySchema = new Schema(
   },
   { _id: false }
 );
-
+const stockSourceSchema = new Schema(
+  {
+    stockId: { type: String, required: true, trim: true },
+    bucket: { type: String, enum: ['Own', 'Released'], required: true },
+    qty: { type: Number, required: true, min: 0 },
+  },
+  { _id: false }
+);
 const tackpackSchema = new Schema(
   {
     fileName: { type: String, required: true, trim: true, maxlength: 255 },
@@ -287,7 +294,7 @@ const styleSchema = new Schema(
   },
   {
     timestamps: { createdAt: 'createdAt', updatedAt: false },
-    collection: 'r&d-Styles',
+    collection: 'DevelopmentStyles',
     versionKey: false,
     minimize: false,
   }
@@ -331,6 +338,9 @@ const developmentBomSchema = new Schema(
     season: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
     registeredBy: { type: registeredBySchema, required: true },
     rows: { type: [bomRowSchema], default: [] },
+    // Set when the season of this style + model is completed: all its material becomes
+    // free to use in any season (Stock Management).
+    seasonCompletedAt: { type: Date, default: null },
   },
   {
     timestamps: { createdAt: 'createdAt', updatedAt: 'updatedAt' },
@@ -344,7 +354,7 @@ const developmentBomSchema = new Schema(
 developmentBomSchema.index({ styleNo: 1, modelCode: 1, season: 1 }, { unique: true });
 
 /* ------------------------------------------------------------------ */
-/* PurchaseOrders                                                     */
+/* DevelopmentPurchaseOrders                                          */
 /* ------------------------------------------------------------------ */
 
 const SHIPPING_TERMS = ['EXW', 'FOB', 'CFR', 'CIF', 'CPT', 'C&F'];
@@ -375,6 +385,8 @@ const poLineSchema = new Schema(
     requiredQty: { type: Number, default: 0 }, // snapshot of the BOM requirement when the PO was made
     unitPrice: { type: Number, min: 0, default: 0 },
     qty: { type: Number, required: true, min: 0.001 },
+        stockQty: { type: Number, min: 0, default: 0 }, // stock taken from the shared pool for this line
+    stockSources: { type: [stockSourceSchema], default: [] }, // where it came from (used to give it back)
   },
   { _id: false }
 );
@@ -405,6 +417,72 @@ const shipmentSchema = new Schema(
   },
   { _id: false }
 );
+const receiptHistorySchema = new Schema(
+  {
+    at: { type: Date, required: true },
+    by: { type: String, default: '' },
+    action: { type: String, enum: ['Created', 'Edited', 'Voided'], required: true },
+    qty: { type: Number, default: 0 },
+    supplierInvoiceNo: { type: String, default: '' },
+    inDate: { type: Date, default: null },
+  },
+  { _id: false }
+);
+
+const receiptSchema = new Schema(
+  {
+    receiptId: { type: String, required: true, trim: true },
+    batchId: { type: String, default: '', trim: true },
+    rowId: { type: String, required: true, trim: true },
+    styleNo: { type: String, trim: true, uppercase: true, default: '' },
+    modelCode: { type: String, trim: true, uppercase: true, default: '' },
+    season: { type: String, trim: true, uppercase: true, default: '' },
+    articleCode: { type: String, trim: true, default: '' },
+    buyer: { type: String, trim: true, default: '' },
+    supplierInvoiceNo: { type: String, required: true, trim: true, maxlength: 120 },
+    inDate: { type: Date, required: true },
+    etd: { type: Date, default: null }, // typed manually on Material Receiving Store
+    eta: { type: Date, default: null },
+    ata: { type: Date, default: null },
+    awb: { type: String, trim: true, default: '', maxlength: 120 },
+    labDipStatus: { type: String, trim: true, enum: ['', 'Validated', 'Not Validated', 'N/A', 'Pending'], default: '' },
+    qty: { type: Number, required: true, min: 0.001 }, // NOT limited by the PO qty (over-delivery is allowed)
+    voided: { type: Boolean, default: false },
+    voidedAt: { type: Date, default: null },
+    voidedBy: { type: registeredBySchema, default: null },
+    voidReason: { type: String, trim: true, default: '', maxlength: 200 },
+    createdAt: { type: Date, default: Date.now },
+    createdBy: { type: registeredBySchema, required: true },
+    updatedAt: { type: Date, default: null },
+    updatedBy: { type: registeredBySchema, default: null },
+    history: { type: [receiptHistorySchema], default: [] },
+  },
+  { _id: false }
+);
+
+const stockAdjustmentSchema = new Schema(
+  {
+    adjId: { type: String, required: true },
+    kind: { type: String, enum: ['Create', 'Update', 'Cancel'], required: true },
+    rowId: { type: String, default: '' },
+    buyer: { type: String, default: '' },
+    articleCode: { type: String, default: '' },
+    season: { type: String, default: '' },
+    styleNo: { type: String, default: '' },
+    modelCode: { type: String, default: '' },
+    materialName: { type: String, default: '' },
+    requiredQty: { type: Number, default: 0 },
+    poolTotal: { type: Number, default: 0 },
+    availableAtCreation: { type: Number, default: 0 },
+    previouslyAdjusted: { type: Number, default: 0 },
+    adjustedQty: { type: Number, default: 0 }, // + reserved, - returned
+    remainingAvailable: { type: Number, default: 0 },
+    newPoQty: { type: Number, default: 0 },
+    at: { type: Date, default: Date.now },
+    by: { type: String, default: '' },
+  },
+  { _id: false }
+);
 
 const purchaseOrderSchema = new Schema(
   {
@@ -423,6 +501,8 @@ const purchaseOrderSchema = new Schema(
     registeredBy: { type: registeredBySchema, required: true },
     cancelledAt: { type: Date, default: null },
     shipments: { type: [shipmentSchema], default: [] },
+        receipts: { type: [receiptSchema], default: [] },
+    stockAdjustments: { type: [stockAdjustmentSchema], default: [] },
     lines: {
       type: [poLineSchema],
       validate: { validator: (v) => Array.isArray(v) && v.length > 0, message: 'Add at least one material line.' },
@@ -430,7 +510,7 @@ const purchaseOrderSchema = new Schema(
   },
   {
     timestamps: { createdAt: 'createdAt', updatedAt: false },
-    collection: 'PurchaseOrders',
+    collection: 'DevelopmentPurchaseOrders',
     versionKey: false,
     minimize: false,
   }
@@ -439,7 +519,7 @@ const purchaseOrderSchema = new Schema(
 // Makes "ordered qty per BOM row" and "which POs use this style" fast.
 purchaseOrderSchema.index({ 'lines.rowId': 1 });
 purchaseOrderSchema.index({ 'lines.styleNo': 1, 'lines.modelCode': 1, 'lines.season': 1 });
-
+purchaseOrderSchema.index({ 'receipts.rowId': 1 });
 /* ------------------------------------------------------------------ */
 /* sales-Styles (Style List, Booking / BOM, CAD)                       */
 /* ------------------------------------------------------------------ */
@@ -519,12 +599,57 @@ const salesStyleSchema = new Schema(
 
 // Same rule as the R&D styles: color is not part of the key.
 salesStyleSchema.index({ styleNo: 1, modelCode: 1, season: 1 }, { unique: true });
+/* ------------------------------------------------------------------ */
+/* DevelopmentMaterialStock (shared stock pool: Article Code + Season, no buyer) */
+/* ------------------------------------------------------------------ */
 
+const stockLedgerSchema = new Schema(
+  {
+    entryId: { type: String, required: true },
+    type: { type: String, enum: ['Opening', 'Reserve', 'Unreserve', 'Release', 'Receive-in'], required: true },
+    bucket: { type: String, enum: ['Own', 'Released', ''], default: '' },
+    qty: { type: Number, required: true },
+    at: { type: Date, default: Date.now },
+    by: { type: registeredBySchema, default: null },
+    poId: { type: String, default: '' },
+    poNo: { type: String, default: '' },
+    buyer: { type: String, default: '' }, // history only; never restricts usage
+    rowId: { type: String, default: '' },
+    styleNo: { type: String, default: '' },
+    modelCode: { type: String, default: '' },
+    season: { type: String, default: '' },
+    note: { type: String, default: '', maxlength: 200 },
+  },
+  { _id: false }
+);
+
+const materialStockSchema = new Schema(
+  {
+    styleNo: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    modelCode: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    season: { type: String, required: true, trim: true, uppercase: true, maxlength: 60 },
+    articleCode: { type: String, required: true, trim: true, uppercase: true, maxlength: 80 },
+    receivedQty: { type: Number, min: 0, default: 0 }, // synced from valid Material Receiving Store entries
+    reservedQty: { type: Number, min: 0, default: 0 }, // reserved by POs of this style + model + season (own stock)
+    releasedUsedQty: { type: Number, min: 0, default: 0 }, // reserved by POs of any season after this season was completed (free stock)
+    ledger: { type: [stockLedgerSchema], default: [] },
+  },
+  {
+    timestamps: { createdAt: 'createdAt', updatedAt: 'updatedAt' },
+    collection: 'DevelopmentMaterialStock',
+    versionKey: false,
+    minimize: false,
+  }
+);
+
+// One pool record per style + model + season + article code. Buyer is NOT part of the key.
+materialStockSchema.index({ styleNo: 1, modelCode: 1, season: 1, articleCode: 1 }, { unique: true });
 module.exports = {
   User: models.User || model('User', userSchema),
-  Style: models.Style || model('Style', styleSchema),
+  DevelopmentStyle: models.DevelopmentStyle || model('DevelopmentStyle', styleSchema),
   DevelopmentBom: models.DevelopmentBom || model('DevelopmentBom', developmentBomSchema),
-  PurchaseOrder: models.PurchaseOrder || model('PurchaseOrder', purchaseOrderSchema),
+  DevelopmentPurchaseOrder: models.DevelopmentPurchaseOrder || model('DevelopmentPurchaseOrder', purchaseOrderSchema),
+    DevelopmentMaterialStock: models.DevelopmentMaterialStock || model('DevelopmentMaterialStock', materialStockSchema),
   SHIPPING_TERMS,
   PAYMENT_TERMS,
   SHIP_TYPES,

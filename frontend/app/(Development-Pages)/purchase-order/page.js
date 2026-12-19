@@ -22,7 +22,6 @@ const cellInput = `${inputCls} text-right tabular-nums`;
 
 const API = `${API_URL}/api`;
 
-// Required before a PO can be saved.
 const SHIPPING_TERMS = ['EXW', 'FOB', 'CFR', 'CIF', 'CPT', 'C&F'];
 const PAYMENT_TERMS = ['BP', 'FOC', 'Cancel', 'LC 30', 'LC 45', 'LC 60', 'LC 90', 'LC Sight', 'SC 15', 'SC 30', 'SC 45', 'SC 60', 'SC 90', 'TT 120', 'TT 30', 'TT 60', 'TT 90', 'TT AD'];
 
@@ -33,21 +32,18 @@ const fmtDate = (iso) =>
 const fmtQty = (n) => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 3 });
 const fmtMoney = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 const authHeaders = (user) => ({ 'x-user-id': user?.id || '' });
-// Keep only digits and one decimal point.
 const decimalOnly = (v) => {
   const s = String(v).replace(/[^0-9.]/g, '');
   const i = s.indexOf('.');
   return i < 0 ? s : s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, '');
 };
-// A style record = style no + model code + season.
 const groupKey = (g) => `${g.styleNo}|${g.modelCode}|${g.season}`;
+const poolKey = (g, it) => `${String(g.styleNo || '').trim().toUpperCase()}|${String(g.modelCode || '').trim().toUpperCase()}|${String(g.season || '').trim().toUpperCase()}|${String(it.articleCode || '').trim().toUpperCase()}`;
 const eq = (a, b) => String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
-// Need to Order = Required - Stock (never below 0). Remaining = Need - Ordered.
-const needOf = (required, stock) => round3(Math.max((Number(required) || 0) - (Number(stock) || 0), 0));
-const receivedOf = (po, rowId) => round3((po.shipments || []).reduce((n, s) => n + ((s.lines || []).find((l) => l.rowId === rowId)?.qty || 0), 0));
+// Received = valid (not voided) receipts of the Material Receiving Store.
+const receivedOf = (po, rowId) => round3((po.receipts || []).reduce((n, r) => (r.rowId === rowId && !r.voided ? n + r.qty : n), 0));
 
 /* ---------- every BOM field, shown the same way in the form and in expanded POs ---------- */
-// num: formatted as a quantity (null / undefined on older POs shows a dash).
 const MAT_COLS = [
   { key: 'bomNo', label: 'BOM no', cls: 'whitespace-nowrap font-semibold' },
   { key: 'styleNo', label: 'Style no', cls: 'whitespace-nowrap font-semibold' },
@@ -58,7 +54,7 @@ const MAT_COLS = [
   { key: 'materialName', label: 'Material name', cls: 'min-w-[160px]' },
   { key: 'materialModelCode', label: 'Material model code' },
   { key: 'materialDescription', label: 'Material description', cls: 'min-w-[220px] max-w-[280px] whitespace-pre-wrap text-zinc-700' },
-  { key: 'articleCode', label: 'Article code' },
+  { key: 'articleCode', label: 'Article code', cls: 'whitespace-nowrap font-semibold' },
   { key: 'materialColorName', label: 'Material color' },
   { key: 'cuttableWidth', label: 'Cuttable width' },
   { key: 'size', label: 'Size' },
@@ -93,8 +89,8 @@ const MatCells = ({ row }) =>
 const KIND_ORDER = ['PO no', 'Style no', 'Model no', 'Buyer', 'Supplier', 'Material', 'Material code', 'Article code'];
 
 function buildIndex(pos) {
-  const haystacks = new Map(); // po id -> lower-case text of everything searchable
-  const sugg = new Map(); // kind|value -> { kind, value, links:Set }
+  const haystacks = new Map();
+  const sugg = new Map();
   const add = (kind, value, link) => {
     const v = String(value || '').trim();
     if (!v) return;
@@ -112,7 +108,7 @@ function buildIndex(pos) {
     (po.lines || []).forEach((l) => {
       parts.push(l.styleNo, l.modelCode, l.season, l.gmtsModel, l.materialName, l.materialModelCode, l.articleCode, l.materialColorName, l.category);
       add('Style no', l.styleNo, l.modelCode);
-      add('Model no', l.modelCode, l.styleNo); // model no is searchable and suggested
+      add('Model no', l.modelCode, l.styleNo);
       add('Material', l.materialName);
       add('Material code', l.materialModelCode);
       add('Article code', l.articleCode);
@@ -125,19 +121,16 @@ function buildIndex(pos) {
 function PurchaseOrders({ user }) {
   const [pos, setPos] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState(null); // { type: 'ok' | 'error', text }
+  const [message, setMessage] = useState(null);
 
-  // Any number of POs can be open at the same time.
-  const [expanded, setExpanded] = useState({}); // poId -> true
-  const [showCancelled, setShowCancelled] = useState(false); // cancelled POs are hidden unless ticked
-  const [lineEdits, setLineEdits] = useState({}); // `${poId}|${rowId}` -> qty text being edited
+  const [expanded, setExpanded] = useState({});
+  const [showCancelled, setShowCancelled] = useState(false);
+  const [lineEdits, setLineEdits] = useState({}); // `${poId}|${rowId}` -> new line total (stock + PO qty)
   const [savingLine, setSavingLine] = useState(null);
 
-  // Coming from the R&D Style List: only POs of this style record, its rows highlighted.
-  const [styleFocus, setStyleFocus] = useState(null); // { styleNo, modelCode, season } | null
+  const [styleFocus, setStyleFocus] = useState(null);
   const focusApplied = useRef(false);
 
-  // search
   const [query, setQuery] = useState('');
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -148,19 +141,18 @@ function PurchaseOrders({ user }) {
   const [customer, setCustomer] = useState('');
   const [suppliers, setSuppliers] = useState([]);
   const [supplier, setSupplier] = useState('');
-  const [groups, setGroups] = useState([]); // style + model + season groups with their material rows
-  const [picked, setPicked] = useState({}); // groupKey -> true/false
-  const [qtys, setQtys] = useState({}); // rowId -> order qty (string)
-  const [stocks, setStocks] = useState({}); // rowId -> stock qty (string)
-  const [prices, setPrices] = useState({}); // rowId -> unit price (string)
+  const [groups, setGroups] = useState([]);
+  const [picked, setPicked] = useState({});
+  const [adj, setAdj] = useState({}); // rowId -> stock adjustment (string)
+  const [qtys, setQtys] = useState({}); // rowId -> NEW PO qty (string)
+  const [prices, setPrices] = useState({});
   const [matLoading, setMatLoading] = useState(false);
   const [seasons, setSeasons] = useState([]);
   const [season, setSeason] = useState('');
   const [shippingTerm, setShippingTerm] = useState('');
   const [paymentTerms, setPaymentTerms] = useState('');
-  const [bomView, setBomView] = useState(null); // BOM group shown read-only
+  const [bomView, setBomView] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [savingStock, setSavingStock] = useState(false);
 
   const call = useCallback(
     async (url, opts = {}) => {
@@ -190,7 +182,6 @@ function PurchaseOrders({ user }) {
       .catch((err) => setMessage({ type: 'error', text: err.message }));
   }, [loadPos, call]);
 
-  // Read ?styleNo=&modelCode=&season= once. Cancelled POs are shown too, because they also keep the style from being deleted.
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     const styleNo = p.get('styleNo');
@@ -212,13 +203,11 @@ function PurchaseOrders({ user }) {
 
   /* ---------- search ---------- */
   const cancelledCount = useMemo(() => pos.filter((p) => p.status === 'Cancelled').length, [pos]);
-  // Search and suggestions only use what is visible, so a hidden PO never shows up in them.
   const visiblePos = useMemo(() => {
     const list = showCancelled ? pos : pos.filter((p) => p.status !== 'Cancelled');
     return styleFocus ? list.filter((p) => p.lines.some(isFocusLine)) : list;
   }, [pos, showCancelled, styleFocus, isFocusLine]);
 
-  // Open every PO of the style and scroll to its first highlighted row (once).
   useEffect(() => {
     if (!styleFocus || loading || focusApplied.current) return;
     focusApplied.current = true;
@@ -247,7 +236,6 @@ function PurchaseOrders({ user }) {
         const bs = b.value.toLowerCase().startsWith(q) ? 0 : 1;
         return as - bs || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.value.localeCompare(b.value);
       });
-    // Up to 3 per kind, so Model no suggestions are never pushed out by other kinds.
     const perKind = {};
     return hits
       .filter((s) => {
@@ -285,7 +273,6 @@ function PurchaseOrders({ user }) {
     }
   };
 
-  /* ---------- expand / collapse (independent per PO) ---------- */
   const toggle = (id) => setExpanded((m) => ({ ...m, [id]: !m[id] }));
   const expandAll = () => setExpanded(Object.fromEntries(filtered.map((p) => [p.id, true])));
   const collapseAll = () => setExpanded({});
@@ -300,8 +287,8 @@ function PurchaseOrders({ user }) {
     setSeason('');
     setGroups([]);
     setPicked({});
+    setAdj({});
     setQtys({});
-    setStocks({});
     setPrices({});
     setShippingTerm('');
     setPaymentTerms('');
@@ -317,9 +304,34 @@ function PurchaseOrders({ user }) {
   const clearMaterials = () => {
     setGroups([]);
     setPicked({});
+    setAdj({});
     setQtys({});
-    setStocks({});
     setPrices({});
+  };
+
+  /**
+   * Default split of every row: take as much stock as the pool has (own material + material of completed
+   * seasons of the same article code, free to use in any season), buy the rest. The server checks again when the PO is saved.
+   */
+  const allocate = (list, pickedMap) => {
+    const left = new Map();
+    const a = {};
+    const q = {};
+    list
+      .filter((g) => pickedMap[groupKey(g)])
+      .forEach((g) =>
+        g.items.forEach((it) => {
+          const k = poolKey(g, it);
+          if (!left.has(k)) left.set(k, it.pool?.available || 0);
+          const rem = Math.max(it.remainingQty, 0);
+          const take = it.articleCode ? round3(Math.min(rem, left.get(k))) : 0;
+          left.set(k, round3(left.get(k) - take));
+          a[it.rowId] = take > 0 ? String(take) : '';
+          q[it.rowId] = round3(rem - take) > 0 ? String(round3(rem - take)) : '';
+        })
+      );
+    setAdj(a);
+    setQtys(q);
   };
 
   const pickCustomer = async (c) => {
@@ -344,8 +356,7 @@ function PurchaseOrders({ user }) {
     clearMaterials();
     if (!s) return;
     try {
-      const list = (await call(`/po/seasons?customer=${encodeURIComponent(customer)}&supplier=${encodeURIComponent(s)}`)).seasons || [];
-      setSeasons(list);
+      setSeasons((await call(`/po/seasons?customer=${encodeURIComponent(customer)}&supplier=${encodeURIComponent(s)}`)).seasons || []);
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
     }
@@ -358,12 +369,10 @@ function PurchaseOrders({ user }) {
     setMatLoading(true);
     try {
       const list = (await call(`/po/materials?customer=${encodeURIComponent(customer)}&supplier=${encodeURIComponent(supplier)}&season=${encodeURIComponent(sea)}`)).groups || [];
+      const all = Object.fromEntries(list.map((g) => [groupKey(g), true]));
       setGroups(list);
-      setPicked(Object.fromEntries(list.map((g) => [groupKey(g), true])));
-      const items = list.flatMap((g) => g.items);
-      setStocks(Object.fromEntries(items.map((it) => [it.rowId, String(it.stockQty || 0)])));
-      // Start with the remaining qty (Required - Stock - Ordered); change what you do not want to order now.
-      setQtys(Object.fromEntries(items.map((it) => [it.rowId, it.remainingQty > 0 ? String(it.remainingQty) : ''])));
+      setPicked(all);
+      allocate(list, all);
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
     } finally {
@@ -371,21 +380,15 @@ function PurchaseOrders({ user }) {
     }
   };
 
-  const setAllPicked = (value) => setPicked(Object.fromEntries(groups.map((g) => [groupKey(g), value])));
-
-  /* ---------- stock adjustment (live) ---------- */
-  const stockNum = (it) => (stocks[it.rowId] === undefined ? Number(it.stockQty) || 0 : Number(stocks[it.rowId]) || 0);
-  const needLive = (it) => needOf(it.requiredQty, stockNum(it));
-  const remainingLive = (it) => round3(needLive(it) - it.orderedQty);
-  const allItems = useMemo(() => groups.flatMap((g) => g.items.map((it) => ({ g, it }))), [groups]);
-  const changedStocks = allItems.filter(({ it }) => round3(stockNum(it)) !== round3(Number(it.stockQty) || 0));
-
-  // Changing the stock changes what is left to order: the order qty follows it, and can be adjusted afterwards.
-  const onStock = (it, raw) => {
-    const v = decimalOnly(raw);
-    setStocks((s) => ({ ...s, [it.rowId]: v }));
-    const rem = round3(needOf(it.requiredQty, Number(v) || 0) - it.orderedQty);
-    setQtys((q) => ({ ...q, [it.rowId]: rem > 0 ? String(rem) : '' }));
+  const setAllPicked = (value) => {
+    const next = Object.fromEntries(groups.map((g) => [groupKey(g), value]));
+    setPicked(next);
+    allocate(groups, next);
+  };
+  const togglePicked = (g, checked) => {
+    const next = { ...picked, [groupKey(g)]: checked };
+    setPicked(next);
+    allocate(groups, next);
   };
 
   const lines = useMemo(
@@ -393,22 +396,49 @@ function PurchaseOrders({ user }) {
     [groups, picked]
   );
 
+  const adjNum = (it) => Number(adj[it.rowId]) || 0;
+  // Stock is only reserved on lines that have a new PO qty.
+  const effAdj = (it) => (Number(qtys[it.rowId]) > 0 ? adjNum(it) : 0);
+
   const orderedLines = lines.filter(({ it }) => Number(qtys[it.rowId]) > 0);
+
+  // How much of a row's pool is left for it, after the OTHER rows of the same pool.
+  const maxAdjFor = (g, it) => {
+    const k = poolKey(g, it);
+    const others = lines.reduce((n, l) => (l.it.rowId !== it.rowId && poolKey(l.g, l.it) === k ? n + adjNum(l.it) : n), 0);
+    return Math.max(round3(Math.min(Math.max(it.remainingQty, 0), (it.pool?.available || 0) - others)), 0);
+  };
+
+  const onAdj = (g, it, raw) => {
+    let v = decimalOnly(raw);
+    const max = maxAdjFor(g, it);
+    if (Number(v) > max + EPS) v = String(max);
+    setAdj((m) => ({ ...m, [it.rowId]: v }));
+    const rem = Math.max(it.remainingQty, 0);
+    const left = round3(rem - (Number(v) || 0));
+    setQtys((q) => ({ ...q, [it.rowId]: left > 0 ? String(left) : '' }));
+  };
+
+  // One summary per shared stock pool in this form.
+  const pools = useMemo(() => {
+    const m = new Map();
+    lines.forEach(({ g, it }) => {
+      if (!it.articleCode || !it.pool) return;
+      const k = poolKey(g, it);
+      const p = m.get(k) || { key: k, articleCode: it.articleCode.toUpperCase(), season: g.season, ...it.pool, adjusting: 0 };
+      p.adjusting = round3(p.adjusting + effAdj(it));
+      m.set(k, p);
+    });
+    return [...m.values()];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines, adj, qtys]);
+
   const unitTotals = useMemo(() => {
     const m = new Map();
     orderedLines.forEach(({ it }) => m.set(it.unit, (m.get(it.unit) || 0) + Number(qtys[it.rowId])));
     return [...m.entries()];
   }, [orderedLines, qtys]);
   const poValue = orderedLines.reduce((n, { it }) => n + Number(qtys[it.rowId]) * (Number(prices[it.rowId]) || 0), 0);
-
-  const stockProblem = () => {
-    for (const { g, it } of changedStocks) {
-      if (stockNum(it) + it.orderedQty > it.requiredQty + EPS) {
-        return `${g.styleNo} / ${it.materialName}: stock ${fmtQty(stockNum(it))} + already ordered ${fmtQty(it.orderedQty)} is more than the BOM required ${fmtQty(it.requiredQty)}.`;
-      }
-    }
-    return null;
-  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -417,11 +447,11 @@ function PurchaseOrders({ user }) {
     if (!season) return setMessage({ type: 'error', text: 'Select a season.' });
     if (!shippingTerm) return setMessage({ type: 'error', text: 'Select a shipping term.' });
     if (!paymentTerms) return setMessage({ type: 'error', text: 'Select payment terms.' });
-    if (orderedLines.length === 0) return setMessage({ type: 'error', text: 'Enter an order quantity for at least one material.' });
-    const sp = stockProblem();
-    if (sp) return setMessage({ type: 'error', text: sp });
-    const over = orderedLines.find(({ it }) => Number(qtys[it.rowId]) > remainingLive(it) + EPS);
-    if (over) return setMessage({ type: 'error', text: `${over.g.styleNo} / ${over.it.materialName}: order qty is more than the remaining ${fmtQty(remainingLive(over.it))}.` });
+    if (orderedLines.length === 0) return setMessage({ type: 'error', text: 'Enter a new PO quantity for at least one material.' });
+    const noArticle = orderedLines.find(({ it }) => !it.articleCode);
+    if (noArticle) return setMessage({ type: 'error', text: `${noArticle.g.styleNo} / ${noArticle.it.materialName}: the BOM row has no Article Code. Add it in the BOM first.` });
+    const over = orderedLines.find(({ it }) => Number(qtys[it.rowId]) + adjNum(it) > Math.max(it.remainingQty, 0) + EPS);
+    if (over) return setMessage({ type: 'error', text: `${over.g.styleNo} / ${over.it.materialName}: stock + PO qty is more than the remaining ${fmtQty(over.it.remainingQty)}.` });
 
     setSaving(true);
     setMessage(null);
@@ -435,11 +465,11 @@ function PurchaseOrders({ user }) {
           season,
           shippingTerm,
           paymentTerms,
-          stocks: changedStocks.map(({ it }) => ({ rowId: it.rowId, stockQty: stockNum(it) })),
-          lines: orderedLines.map(({ it }) => ({ rowId: it.rowId, qty: Number(qtys[it.rowId]), unitPrice: Number(prices[it.rowId]) || 0 })),
+          lines: orderedLines.map(({ it }) => ({ rowId: it.rowId, qty: Number(qtys[it.rowId]), stockQty: adjNum(it), unitPrice: Number(prices[it.rowId]) || 0 })),
         }),
       });
-      setMessage({ type: 'ok', text: `Purchase order ${data.po.poNo} saved with ${data.po.lines.length} material line${data.po.lines.length === 1 ? '' : 's'}.` });
+      const used = data.po.lines.reduce((n, l) => n + (l.stockQty || 0), 0);
+      setMessage({ type: 'ok', text: `Purchase order ${data.po.poNo} saved with ${data.po.lines.length} material line${data.po.lines.length === 1 ? '' : 's'}${used > 0 ? `, ${fmtQty(used)} taken from stock` : ''}.` });
       resetForm();
       setShowForm(false);
       loadPos();
@@ -450,42 +480,21 @@ function PurchaseOrders({ user }) {
     }
   };
 
-  // Stock adjustment without making a PO (for example when everything is covered by stock).
-  const saveStockOnly = async () => {
-    const sp = stockProblem();
-    if (sp) return setMessage({ type: 'error', text: sp });
-    setSavingStock(true);
-    setMessage(null);
-    try {
-      await call('/po/stock', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stocks: changedStocks.map(({ it }) => ({ rowId: it.rowId, stockQty: stockNum(it) })) }),
-      });
-      setMessage({ type: 'ok', text: `Stock saved for ${changedStocks.length} material${changedStocks.length === 1 ? '' : 's'}.` });
-      await pickSeason(season); // reload: Need to Order and Remaining now use the new stock
-    } catch (err) {
-      setMessage({ type: 'error', text: err.message });
-    } finally {
-      setSavingStock(false);
-    }
-  };
-
-  /* ---------- edit the ordered qty of a saved PO line ---------- */
+  /* ---------- edit the line total of a saved PO line ---------- */
   const saveLine = async (po, l) => {
     const k = `${po.id}|${l.rowId}`;
-    const qty = Number(lineEdits[k]);
-    if (!(qty > 0)) return setMessage({ type: 'error', text: 'Order quantity must be greater than 0.' });
+    const total = Number(lineEdits[k]);
+    if (!(total > 0)) return setMessage({ type: 'error', text: 'Quantity must be greater than 0.' });
     setSavingLine(k);
     setMessage(null);
     try {
-      await call(`/po/${po.id}/line`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rowId: l.rowId, qty }) });
+      await call(`/po/${po.id}/line`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rowId: l.rowId, totalQty: total }) });
       setLineEdits((m) => {
         const next = { ...m };
         delete next[k];
         return next;
       });
-      setMessage({ type: 'ok', text: `${po.poNo}: ${l.materialName} order qty changed to ${fmtQty(qty)}.` });
+      setMessage({ type: 'ok', text: `${po.poNo}: ${l.materialName} changed to ${fmtQty(total)}. Stock reservation recalculated.` });
       loadPos();
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
@@ -499,24 +508,23 @@ function PurchaseOrders({ user }) {
   const canCancel = (po) => po.status === 'Active' && canManage(po);
 
   const cancelPo = async (po) => {
-    if (!window.confirm(`Cancel ${po.poNo}? Its quantities will become available to order again.`)) return;
+    if (!window.confirm(`Cancel ${po.poNo}? Its quantities and its reserved stock become available again.`)) return;
     try {
       await call(`/po/${po.id}/cancel`, { method: 'PATCH' });
-      setMessage({ type: 'ok', text: `${po.poNo} cancelled.` });
+      setMessage({ type: 'ok', text: `${po.poNo} cancelled. Reserved stock returned to the pool.` });
       loadPos();
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
     }
   };
 
-  // Deletes the whole PO, including the lines of other styles. Needed before a style or its BOM can be deleted.
   const deletePo = async (po) => {
     const styleCount = new Set(po.lines.map((l) => `${l.styleNo}|${l.modelCode}|${l.season}`)).size;
     const text =
       `Delete ${po.poNo} permanently?\n\n` +
       `${po.lines.length} material line${po.lines.length === 1 ? '' : 's'} from ${styleCount} style${styleCount === 1 ? '' : 's'} will be removed.` +
       (styleCount > 1 ? ' This includes the materials of the other styles in this PO.' : '') +
-      '\n\nThis cannot be undone.';
+      '\n\nReserved stock goes back to the pool. This cannot be undone.';
     if (!window.confirm(text)) return;
     try {
       await call(`/po/${po.id}`, { method: 'DELETE' });
@@ -568,7 +576,6 @@ function PurchaseOrders({ user }) {
 
       {banner}
 
-      {/* Style filter, set by the PO button of the R&D Style List */}
       {styleFocus ? (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-teal-700/30 bg-teal-50 px-4 py-2.5 text-sm text-zinc-800">
           <p>
@@ -619,7 +626,6 @@ function PurchaseOrders({ user }) {
               </div>
             </div>
 
-            {/* Commercial terms: required before the PO can be saved */}
             <div className="grid gap-3 md:grid-cols-2">
               <div>
                 <label className={labelCls}>Shipping term<span className="text-red-700"> *</span></label>
@@ -643,7 +649,7 @@ function PurchaseOrders({ user }) {
               </div>
             ) : null}
 
-            {supplier && !matLoading && groups.length === 0 ? (
+            {supplier && season && !matLoading && groups.length === 0 ? (
               <p className="rounded-md border border-dashed border-zinc-300 px-4 py-6 text-center text-xs text-zinc-500">
                 No BOM material of this buyer is assigned to {supplier}.
               </p>
@@ -651,7 +657,6 @@ function PurchaseOrders({ user }) {
 
             {groups.length > 0 ? (
               <>
-                {/* BOMs: BOM no with style and model no; full BOM opens read-only */}
                 <div className="rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2">
                   <div className="mb-1.5 flex items-center justify-between gap-3">
                     <p className="text-xs font-medium text-zinc-700">
@@ -668,7 +673,7 @@ function PurchaseOrders({ user }) {
                       return (
                         <div key={k} className={`inline-flex items-center gap-2 rounded-md border bg-white px-2.5 py-1 text-xs ${picked[k] ? 'border-teal-700 text-zinc-900' : 'border-zinc-300 text-zinc-500'}`}>
                           <label className="inline-flex cursor-pointer items-center gap-2">
-                            <input type="checkbox" checked={Boolean(picked[k])} onChange={(e) => setPicked((p) => ({ ...p, [k]: e.target.checked }))} className="accent-teal-800" />
+                            <input type="checkbox" checked={Boolean(picked[k])} onChange={(e) => togglePicked(g, e.target.checked)} className="accent-teal-800" />
                             <span className="font-semibold">{g.bomNo}</span>
                             <span>Style <span className="font-semibold">{g.styleNo}</span></span>
                             <span>Model <span className="font-semibold">{g.modelCode}</span></span>
@@ -683,22 +688,59 @@ function PurchaseOrders({ user }) {
                   </div>
                 </div>
 
+                {/* Stock: received material of this style record + material of completed seasons (any season), every buyer */}
+                {pools.length > 0 ? (
+                  <div className="rounded-md border border-zinc-200">
+                    <p className="border-b border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-700">
+                      Stock available <span className="font-normal text-zinc-500">· received material of this style, model and season + material of completed seasons (any season), shared by all buyers</span>
+                    </p>
+                    <div className="overflow-auto">
+                      <table className="w-full min-w-[760px] text-left text-xs">
+                        <thead className="border-b border-zinc-200 text-zinc-500">
+                          <tr>
+                            <th className={th}>Article code</th>
+                            <th className={th}>Season</th>
+                            <th className={`${th} text-right`}>Total stock</th>
+                            <th className={`${th} text-right`}>Previously adjusted</th>
+                            <th className={`${th} text-right`}>Available</th>
+                            <th className={`${th} text-right`}>Adjusting in this PO</th>
+                            <th className={`${th} text-right`}>Left after this PO</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-200 tabular-nums">
+                          {pools.map((p) => (
+                            <tr key={p.key}>
+                              <td className={`${td} font-semibold`}>{p.articleCode}</td>
+                              <td className={td}>{p.season}</td>
+                              <td className={`${td} text-right`} title={p.releasedAvailable > 0 ? `Includes ${fmtQty(p.releasedAvailable)} material of completed seasons (free to use in any season)` : undefined}>{fmtQty(p.poolTotal)}</td>
+                              <td className={`${td} text-right`}>{fmtQty(p.previouslyAdjusted)}</td>
+                              <td className={`${td} text-right font-semibold ${p.available > EPS ? 'text-teal-800' : 'text-zinc-500'}`}>{fmtQty(p.available)}</td>
+                              <td className={`${td} text-right`}>{fmtQty(p.adjusting)}</td>
+                              <td className={`${td} text-right`}>{fmtQty(round3(p.available - p.adjusting))}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : null}
+
                 <p className="text-[11px] text-zinc-500">
-                  Enter the <span className="font-medium text-zinc-700">Stock qty</span> you already have; Need to order = BOM required &minus; stock, and the order qty follows it. Order qty cannot be more than the remaining BOM requirement.
+                  Stock adjustment is taken from the shared stock and reserved for this PO when you save. <span className="font-medium text-zinc-700">New PO qty</span> is what is left to buy. Stock + new PO qty cannot be more than the remaining BOM requirement.
                 </p>
 
-                {/* Materials: every BOM field */}
                 <div className="overflow-auto rounded-md border border-zinc-300">
-                  <table className="w-full min-w-[3500px] text-left text-[13px]">
+                  <table className="w-full min-w-[3600px] text-left text-[13px]">
                     <thead className={thead}>
                       <tr>
                         <MatHead />
                         <th className={`${th} text-right`}>BOM required</th>
-                        <th className={`${th} text-right`}>Stock qty</th>
-                        <th className={`${th} text-right`}>Need to order</th>
+                        <th className={`${th} text-right`}>Available stock</th>
+                        <th className={`${th} text-right`}>Stock adjustment</th>
+                        <th className={`${th} text-right`}>Already adjusted</th>
                         <th className={`${th} text-right`}>Already ordered</th>
                         <th className={`${th} text-right`}>Remaining</th>
-                        <th className={`${th} text-right`}>Order qty</th>
+                        <th className={`${th} text-right`}>New PO qty</th>
                         <th className={`${th} text-right`}>Unit price ($)</th>
                         <th className={`${th} text-right`}>Value ($)</th>
                       </tr>
@@ -706,33 +748,37 @@ function PurchaseOrders({ user }) {
                     <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
                       {lines.length === 0 ? (
                         <tr>
-                          <td colSpan={MAT_COLS.length + 8} className="px-4 py-8 text-center text-sm text-zinc-500">Select at least one style and model above.</td>
+                          <td colSpan={MAT_COLS.length + 9} className="px-4 py-8 text-center text-sm text-zinc-500">Select at least one style and model above.</td>
                         </tr>
                       ) : (
                         lines.map(({ g, it, row }) => {
                           const v = qtys[it.rowId] ?? '';
-                          const remaining = remainingLive(it);
-                          const over = Number(v) > remaining + EPS;
+                          const remaining = Math.max(it.remainingQty, 0);
                           const none = remaining <= 0;
-                          const stockChanged = round3(stockNum(it)) !== round3(Number(it.stockQty) || 0);
-                          const stockBad = stockNum(it) + it.orderedQty > it.requiredQty + EPS;
+                          const over = Number(v) + adjNum(it) > remaining + EPS;
+                          const noArticle = !it.articleCode;
                           return (
                             <tr key={it.rowId} className="hover:bg-zinc-50">
                               <MatCells row={row} />
                               <td className={`${td} text-right`} title={it.consumption ? undefined : 'Enter the consumption in the BOM first'}>{fmtQty(it.requiredQty)}</td>
+                              <td className={`${td} text-right ${noArticle ? 'text-red-700' : ''}`} title={noArticle ? 'This BOM row has no Article Code' : it.pool ? `Total ${fmtQty(it.pool.poolTotal)} · previously adjusted ${fmtQty(it.pool.previouslyAdjusted)}` : undefined}>
+                                {noArticle ? 'No code' : fmtQty(it.pool?.available || 0)}
+                              </td>
                               <td className={`${td} w-28`}>
                                 <input
                                   type="text"
                                   inputMode="decimal"
-                                  value={stocks[it.rowId] ?? ''}
-                                  onChange={(e) => onStock(it, e.target.value)}
-                                  aria-label={`Stock qty ${g.styleNo} ${it.materialName}`}
-                                  className={`${cellInput} ${stockBad ? 'border-red-700 text-red-700' : stockChanged ? 'border-teal-700 bg-teal-50' : ''}`}
+                                  value={adj[it.rowId] ?? ''}
+                                  disabled={none || noArticle || !(it.pool?.available > EPS)}
+                                  onChange={(e) => onAdj(g, it, e.target.value)}
+                                  aria-label={`Stock adjustment ${g.styleNo} ${it.materialName}`}
+                                  placeholder="0"
+                                  className={`${cellInput} ${adjNum(it) > 0 ? 'border-teal-700 bg-teal-50' : ''}`}
                                 />
                               </td>
-                              <td className={`${td} text-right`}>{fmtQty(needLive(it))}</td>
+                              <td className={`${td} text-right`}>{fmtQty(it.stockQty)}</td>
                               <td className={`${td} text-right`}>{fmtQty(it.orderedQty)}</td>
-                              <td className={`${td} text-right font-semibold ${remaining < 0 ? 'text-red-700' : 'text-teal-800'}`}>{fmtQty(remaining)}</td>
+                              <td className={`${td} text-right font-semibold ${none ? 'text-zinc-500' : 'text-teal-800'}`}>{fmtQty(remaining)}</td>
                               <td className={`${td} w-32`}>
                                 <input
                                   type="number"
@@ -741,7 +787,7 @@ function PurchaseOrders({ user }) {
                                   value={v}
                                   disabled={none}
                                   onChange={(e) => setQtys((q) => ({ ...q, [it.rowId]: e.target.value }))}
-                                  aria-label={`Order qty ${g.styleNo} ${it.materialName}`}
+                                  aria-label={`New PO qty ${g.styleNo} ${it.materialName}`}
                                   placeholder={none ? 'Fully covered' : '0'}
                                   className={`${cellInput} ${over ? 'border-red-700 text-red-700' : ''}`}
                                 />
@@ -771,23 +817,15 @@ function PurchaseOrders({ user }) {
                   {unitTotals.length ? ' · ' : ''}
                   {unitTotals.map(([unit, total]) => `${fmtQty(total)} ${unit}`).join(', ')}
                   {poValue > 0 ? ` · PO value $${fmtMoney(poValue)}` : ''}
-                  {changedStocks.length ? ` · ${changedStocks.length} stock change${changedStocks.length === 1 ? '' : 's'} to save` : ''}
+                  {pools.reduce((n, p) => n + p.adjusting, 0) > 0 ? ` · ${fmtQty(pools.reduce((n, p) => n + p.adjusting, 0))} taken from stock` : ''}
                 </p>
               </>
             ) : null}
           </div>
 
           <div className="flex flex-wrap justify-end gap-2 border-t border-zinc-200 px-4 py-3">
-            <button type="button" onClick={() => setShowForm(false)} disabled={saving || savingStock} className={btnSecondary}>Cancel</button>
-            {changedStocks.length > 0 ? (
-              <button type="button" onClick={saveStockOnly} disabled={saving || savingStock} className={btnSecondary}>
-                <span className="inline-flex items-center gap-2">
-                  {savingStock ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-                  {savingStock ? 'Saving…' : 'Save stock only'}
-                </span>
-              </button>
-            ) : null}
-            <button type="submit" disabled={saving || savingStock || orderedLines.length === 0} className={btnPrimary}>
+            <button type="button" onClick={() => setShowForm(false)} disabled={saving} className={btnSecondary}>Cancel</button>
+            <button type="submit" disabled={saving || orderedLines.length === 0} className={btnPrimary}>
               <span className="inline-flex items-center gap-2">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Save className="h-4 w-4" aria-hidden="true" />}
                 {saving ? 'Saving…' : 'Save purchase order'}
@@ -802,9 +840,7 @@ function PurchaseOrders({ user }) {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 px-4 py-3">
           <div>
             <h3 className="text-sm font-semibold text-zinc-900">Purchase orders</h3>
-            {query.trim() ? (
-              <p className="mt-0.5 text-xs tabular-nums text-zinc-500">{filtered.length} of {visiblePos.length} match</p>
-            ) : null}
+            {query.trim() ? <p className="mt-0.5 text-xs tabular-nums text-zinc-500">{filtered.length} of {visiblePos.length} match</p> : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -815,7 +851,6 @@ function PurchaseOrders({ user }) {
             <button type="button" onClick={expandAll} disabled={filtered.length === 0} className={btnSmall}>Expand all</button>
             <button type="button" onClick={collapseAll} disabled={openCount === 0} className={btnSmall}>Collapse all</button>
 
-            {/* Search with suggestions */}
             <div className="relative w-full sm:w-80">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
               <input
@@ -837,34 +872,16 @@ function PurchaseOrders({ user }) {
                 className={`${inputCls} pl-9 pr-8`}
               />
               {query ? (
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setQuery('');
-                    setActive(-1);
-                  }}
-                  aria-label="Clear search"
-                  className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-500 hover:bg-zinc-100 ${focus}`}
-                >
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setQuery(''); setActive(-1); }} aria-label="Clear search" className={`absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-500 hover:bg-zinc-100 ${focus}`}>
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               ) : null}
 
               {suggestOpen && query.trim() && suggestions.length > 0 ? (
-                <ul
-                  id="po-suggestions"
-                  role="listbox"
-                  onMouseDown={(e) => e.preventDefault()} // keep focus in the input so a click is not lost
-                  className="absolute right-0 z-30 mt-1 max-h-80 w-full min-w-[20rem] overflow-auto rounded-md border border-zinc-300 bg-white shadow-sm"
-                >
+                <ul id="po-suggestions" role="listbox" onMouseDown={(e) => e.preventDefault()} className="absolute right-0 z-30 mt-1 max-h-80 w-full min-w-[20rem] overflow-auto rounded-md border border-zinc-300 bg-white shadow-sm">
                   {suggestions.map((s, i) => (
                     <li key={`${s.kind}|${s.value}`} role="option" aria-selected={i === active}>
-                      <button
-                        type="button"
-                        onClick={() => applySuggestion(s)}
-                        className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs ${i === active ? 'bg-teal-50' : 'hover:bg-zinc-50'} ${focus}`}
-                      >
+                      <button type="button" onClick={() => applySuggestion(s)} className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-xs ${i === active ? 'bg-teal-50' : 'hover:bg-zinc-50'} ${focus}`}>
                         <span className="min-w-0 truncate">
                           <span className="font-semibold text-zinc-900">{s.value}</span>
                           {s.links.size > 0 && (s.kind === 'Model no' || s.kind === 'Style no') ? (
@@ -923,6 +940,7 @@ function PurchaseOrders({ user }) {
                   const hlCount = styleFocus ? po.lines.filter(isFocusLine).length : 0;
                   const editable = po.status === 'Active' && canManage(po);
                   const shipCount = (po.shipments || []).length;
+                  const history = [...(po.stockAdjustments || [])].sort((a, b) => new Date(a.at) - new Date(b.at));
                   return (
                     <Fragment key={po.id}>
                       <tr className={`hover:bg-zinc-50 ${po.status === 'Cancelled' ? 'text-zinc-400' : ''}`}>
@@ -949,9 +967,7 @@ function PurchaseOrders({ user }) {
                         <td className={td}>
                           {canManage(po) ? (
                             <div className="flex flex-wrap gap-1.5">
-                              {canCancel(po) ? (
-                                <button type="button" onClick={() => cancelPo(po)} className={btnDanger}>Cancel PO</button>
-                              ) : null}
+                              {canCancel(po) ? <button type="button" onClick={() => cancelPo(po)} className={btnDanger}>Cancel PO</button> : null}
                               <button type="button" onClick={() => deletePo(po)} className={btnDanger} aria-label={`Delete ${po.poNo}`}>Delete</button>
                             </div>
                           ) : (
@@ -961,21 +977,22 @@ function PurchaseOrders({ user }) {
                       </tr>
                       {open ? (
                         <tr>
-                          <td colSpan={listColSpan} className="bg-zinc-50 px-4 py-3">
-                            {shipCount || po.remarks || editable ? (
-                              <p className="mb-2 text-xs text-zinc-600">
-                                {shipCount ? `${shipCount} shipment${shipCount === 1 ? '' : 's'} (see Development Order Tracking)` : ''}
-                                {po.remarks ? `${shipCount ? ' · ' : ''}Remarks: ${po.remarks}` : ''}
-                                {editable ? `${shipCount || po.remarks ? ' · ' : ''}You can change the ordered qty below. It cannot be more than the BOM still allows.` : ''}
-                              </p>
-                            ) : null}
+                          <td colSpan={listColSpan} className="space-y-3 bg-zinc-50 px-4 py-3">
+                            <p className="text-xs text-zinc-600">
+                              {shipCount ? `${shipCount} shipment${shipCount === 1 ? '' : 's'} (see Development Order Tracking) · ` : ''}
+                              {po.remarks ? `Remarks: ${po.remarks} · ` : ''}
+                              {editable ? 'Line total = stock adjusted + PO qty. Changing it recalculates the stock reservation.' : 'View only.'}
+                            </p>
+
                             <div className="overflow-auto rounded-md border border-zinc-300 bg-white">
-                              <table className="w-full min-w-[3000px] text-left text-xs">
+                              <table className="w-full min-w-[3200px] text-left text-xs">
                                 <thead className="border-b border-zinc-300 bg-zinc-50 text-zinc-500">
                                   <tr>
                                     <MatHead />
                                     <th className={`${th} text-right`}>BOM required</th>
-                                    <th className={`${th} text-right`}>Ordered here</th>
+                                    <th className={`${th} text-right`}>Stock adjusted</th>
+                                    <th className={`${th} text-right`}>PO qty</th>
+                                    <th className={`${th} text-right`}>Line total</th>
                                     <th className={`${th} text-right`}>Received</th>
                                     <th className={`${th} text-right`}>Unit price ($)</th>
                                     <th className={`${th} text-right`}>Value ($)</th>
@@ -985,12 +1002,17 @@ function PurchaseOrders({ user }) {
                                   {po.lines.map((l) => {
                                     const hl = isFocusLine(l);
                                     const k = `${po.id}|${l.rowId}`;
-                                    const val = lineEdits[k] ?? String(l.qty);
-                                    const changed = val !== String(l.qty);
+                                    const lineTotal = round3((l.stockQty || 0) + l.qty);
+                                    const val = lineEdits[k] ?? String(lineTotal);
+                                    const changed = val !== String(lineTotal);
+                                    const got = receivedOf(po, l.rowId);
+                                    const over = round3(Math.max(got - l.qty, 0));
                                     return (
                                       <tr key={l.rowId} data-hl={hl ? 'true' : undefined} className={hl ? 'bg-teal-50' : ''}>
                                         <MatCells row={{ ...l, supplier: l.supplier || po.supplier }} />
                                         <td className={`${td} text-right`}>{fmtQty(l.requiredQty)}</td>
+                                        <td className={`${td} text-right`}>{fmtQty(l.stockQty)}</td>
+                                        <td className={`${td} text-right font-semibold`}>{fmtQty(l.qty)}</td>
                                         <td className={`${td} w-44`}>
                                           {editable ? (
                                             <div className="flex items-center gap-1.5">
@@ -1000,7 +1022,7 @@ function PurchaseOrders({ user }) {
                                                 step="any"
                                                 value={val}
                                                 onChange={(e) => setLineEdits((m) => ({ ...m, [k]: e.target.value }))}
-                                                aria-label={`Ordered qty ${po.poNo} ${l.materialName}`}
+                                                aria-label={`Line total ${po.poNo} ${l.materialName}`}
                                                 className={`${cellInput} ${changed ? 'border-teal-700 bg-teal-50' : ''}`}
                                               />
                                               {changed ? (
@@ -1010,10 +1032,13 @@ function PurchaseOrders({ user }) {
                                               ) : null}
                                             </div>
                                           ) : (
-                                            <span className="block text-right font-semibold">{fmtQty(l.qty)}</span>
+                                            <span className="block text-right font-semibold">{fmtQty(lineTotal)}</span>
                                           )}
                                         </td>
-                                        <td className={`${td} text-right`}>{fmtQty(receivedOf(po, l.rowId))}</td>
+                                        <td className={`${td} text-right ${over > EPS ? 'font-semibold text-red-700' : ''}`} title={over > EPS ? `Over-delivery ${fmtQty(over)}` : undefined}>
+                                          {fmtQty(got)}
+                                          {over > EPS ? <span className="block text-[11px]">+{fmtQty(over)} over</span> : null}
+                                        </td>
                                         <td className={`${td} text-right`}>{fmtMoney(l.unitPrice)}</td>
                                         <td className={`${td} text-right`}>{fmtMoney((Number(l.unitPrice) || 0) * (Number(l.qty) || 0))}</td>
                                       </tr>
@@ -1021,6 +1046,55 @@ function PurchaseOrders({ user }) {
                                   })}
                                 </tbody>
                               </table>
+                            </div>
+
+                            {/* PO-wise stock adjustment history */}
+                            <div className="rounded-md border border-zinc-300 bg-white">
+                              <p className="border-b border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-700">Stock adjustment history of {po.poNo}</p>
+                              {history.length === 0 ? (
+                                <p className="px-3 py-3 text-xs text-zinc-500">No stock adjustment history.</p>
+                              ) : (
+                                <div className="overflow-auto">
+                                  <table className="w-full min-w-[1400px] text-left text-xs">
+                                    <thead className="border-b border-zinc-200 text-zinc-500">
+                                      <tr>
+                                        <th className={th}>Date</th>
+                                        <th className={th}>Action</th>
+                                        <th className={th}>Buyer</th>
+                                        <th className={th}>Article code</th>
+                                        <th className={th}>Season</th>
+                                        <th className={th}>Style / model</th>
+                                        <th className={`${th} text-right`}>Total required</th>
+                                        <th className={`${th} text-right`}>Available at creation</th>
+                                        <th className={`${th} text-right`}>Previously adjusted</th>
+                                        <th className={`${th} text-right`}>Adjusted (this PO)</th>
+                                        <th className={`${th} text-right`}>Remaining available</th>
+                                        <th className={`${th} text-right`}>New PO qty</th>
+                                        <th className={th}>By</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
+                                      {history.map((h) => (
+                                        <tr key={h.adjId}>
+                                          <td className={`${td} whitespace-nowrap`}>{fmtDate(h.at)}</td>
+                                          <td className={td}>{h.kind === 'Create' ? 'PO created' : h.kind === 'Update' ? 'Qty changed' : 'PO cancelled'}</td>
+                                          <td className={td}>{h.buyer}</td>
+                                          <td className={`${td} font-semibold`}>{h.articleCode}</td>
+                                          <td className={td}>{h.season}</td>
+                                          <td className={td}>{h.styleNo} / {h.modelCode}</td>
+                                          <td className={`${td} text-right`}>{fmtQty(h.requiredQty)}</td>
+                                          <td className={`${td} text-right`}>{fmtQty(h.availableAtCreation)}</td>
+                                          <td className={`${td} text-right`}>{fmtQty(h.previouslyAdjusted)}</td>
+                                          <td className={`${td} text-right font-semibold`}>{h.adjustedQty > 0 ? '+' : ''}{fmtQty(h.adjustedQty)}</td>
+                                          <td className={`${td} text-right`}>{fmtQty(h.remainingAvailable)}</td>
+                                          <td className={`${td} text-right`}>{fmtQty(h.newPoQty)}</td>
+                                          <td className={td}>{h.by}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1036,13 +1110,7 @@ function PurchaseOrders({ user }) {
 
       {/* ---------- Full BOM (read-only) ---------- */}
       {bomView ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`BOM ${bomView.bomNo}`}
-          onClick={() => setBomView(null)}
-        >
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4" role="dialog" aria-modal="true" aria-label={`BOM ${bomView.bomNo}`} onClick={() => setBomView(null)}>
           <div className="flex max-h-[85vh] w-full max-w-6xl flex-col overflow-hidden rounded-md border border-zinc-300 bg-white" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between gap-3 border-b border-zinc-200 px-4 py-2.5">
               <div>
@@ -1062,7 +1130,7 @@ function PurchaseOrders({ user }) {
                   <tr>
                     <MatHead />
                     <th className={`${th} text-right`}>BOM required</th>
-                    <th className={`${th} text-right`}>Stock</th>
+                    <th className={`${th} text-right`}>Stock adjusted</th>
                     <th className={`${th} text-right`}>Already ordered</th>
                   </tr>
                 </thead>
