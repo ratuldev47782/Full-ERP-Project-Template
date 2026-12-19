@@ -40,9 +40,6 @@ function Receiving({ user }) {
   const [poId, setPoId] = useState('');
   const [invoice, setInvoice] = useState('');
   const [inDate, setInDate] = useState(todayISO());
-  const [etd, setEtd] = useState('');
-  const [eta, setEta] = useState('');
-  const [ata, setAta] = useState('');
   const [awb, setAwb] = useState('');
   const [labDip, setLabDip] = useState('');
   const [recv, setRecv] = useState({}); // rowId -> qty text
@@ -51,7 +48,7 @@ function Receiving({ user }) {
   // history
   const [histQuery, setHistQuery] = useState('');
   const [showVoided, setShowVoided] = useState(false);
-  const [editing, setEditing] = useState(null); // { poId, receiptId, supplierInvoiceNo, inDate, qty, etd, eta, ata, awb, labDipStatus, label }
+  const [editing, setEditing] = useState(null); // { poId, receiptId, supplierInvoiceNo, inDate, qty, awb, labDipStatus, label }
   const [busy, setBusy] = useState(false);
 
   const call = useCallback(
@@ -115,9 +112,6 @@ function Receiving({ user }) {
           poId: po.id,
           supplierInvoiceNo: invoice.trim(),
           inDate,
-          etd: etd || null,
-          eta: eta || null,
-          ata: ata || null,
           awb: awb.trim(),
           labDipStatus: labDip,
           lines: entered.map((l) => ({ rowId: l.rowId, qty: Number(recv[l.rowId]) })),
@@ -126,9 +120,6 @@ function Receiving({ user }) {
       setMessage({ type: 'ok', text: `${entered.length} receiving entr${entered.length === 1 ? 'y' : 'ies'} saved for ${po.poNo}, invoice ${invoice.trim()}.` });
       setRecv({});
       setInvoice('');
-      setEtd('');
-      setEta('');
-      setAta('');
       setAwb('');
       setLabDip('');
       await reload();
@@ -150,9 +141,6 @@ function Receiving({ user }) {
           supplierInvoiceNo: editing.supplierInvoiceNo,
           inDate: editing.inDate,
           qty: Number(editing.qty),
-          etd: editing.etd || null,
-          eta: editing.eta || null,
-          ata: editing.ata || null,
           awb: editing.awb || '',
           labDipStatus: editing.labDipStatus || '',
         }),
@@ -251,19 +239,7 @@ function Receiving({ user }) {
             </div>
           </div>
 
-          <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
-            <div>
-              <label className={labelCls}>ETD</label>
-              <input type="date" value={etd} onChange={(e) => setEtd(e.target.value)} className={`${inputCls} tabular-nums`} />
-            </div>
-            <div>
-              <label className={labelCls}>ETA</label>
-              <input type="date" value={eta} onChange={(e) => setEta(e.target.value)} className={`${inputCls} tabular-nums`} />
-            </div>
-            <div>
-              <label className={labelCls}>ATA</label>
-              <input type="date" value={ata} onChange={(e) => setAta(e.target.value)} className={`${inputCls} tabular-nums`} />
-            </div>
+          <div className="grid gap-3 md:grid-cols-3">
             <div>
               <label className={labelCls}>AWB</label>
               <input value={awb} onChange={(e) => setAwb(e.target.value)} placeholder="AWB no" className={inputCls} />
@@ -374,9 +350,6 @@ function Receiving({ user }) {
                 <th className={th}>Material</th>
                 <th className={th}>Supplier invoice</th>
                 <th className={th}>In date</th>
-                <th className={th}>ETD</th>
-                <th className={th}>ETA</th>
-                <th className={th}>ATA</th>
                 <th className={th}>AWB</th>
                 <th className={th}>Lab Dip Status</th>
                 <th className={`${th} text-right`}>Received</th>
@@ -388,9 +361,9 @@ function Receiving({ user }) {
             </thead>
             <tbody className="divide-y divide-zinc-200 tabular-nums text-zinc-800">
               {loading ? (
-                <tr><td colSpan={19} className="px-4 py-12 text-center text-sm text-zinc-500">Loading…</td></tr>
+                <tr><td colSpan={16} className="px-4 py-12 text-center text-sm text-zinc-500">Loading…</td></tr>
               ) : shown.length === 0 ? (
-                <tr><td colSpan={19} className="px-4 py-12 text-center text-sm text-zinc-500">No receiving entries yet.</td></tr>
+                <tr><td colSpan={16} className="px-4 py-12 text-center text-sm text-zinc-500">No receiving entries yet.</td></tr>
               ) : (
                 shown.map((r) => (
                   <tr key={r.receiptId} className={`hover:bg-zinc-50 ${r.voided ? 'text-zinc-400 line-through' : ''}`} title={r.voided ? `Voided${r.voidReason ? `: ${r.voidReason}` : ''}` : undefined}>
@@ -403,9 +376,6 @@ function Receiving({ user }) {
                     <td className={td}>{r.materialName}</td>
                     <td className={td}>{r.supplierInvoiceNo}</td>
                     <td className={`${td} whitespace-nowrap`}>{fmtDate(r.inDate)}</td>
-                    <td className={`${td} whitespace-nowrap`}>{fmtDate(r.etd)}</td>
-                    <td className={`${td} whitespace-nowrap`}>{fmtDate(r.eta)}</td>
-                    <td className={`${td} whitespace-nowrap`}>{fmtDate(r.ata)}</td>
                     <td className={td}>{r.awb || '—'}</td>
                     <td className={td}>
                       {r.labDipStatus ? (
@@ -425,7 +395,7 @@ function Receiving({ user }) {
                         <span className="text-zinc-400">—</span>
                       ) : (
                         <div className="flex gap-1.5">
-                          <button type="button" onClick={() => setEditing({ poId: r.poId, receiptId: r.receiptId, supplierInvoiceNo: r.supplierInvoiceNo, inDate: toInput(r.inDate), qty: String(r.qty), etd: toInput(r.etd), eta: toInput(r.eta), ata: toInput(r.ata), awb: r.awb || '', labDipStatus: r.labDipStatus || '', label: `${r.poNo} · ${r.materialName}` })} className={btnSmall} aria-label={`Edit entry ${r.materialName}`}>
+                          <button type="button" onClick={() => setEditing({ poId: r.poId, receiptId: r.receiptId, supplierInvoiceNo: r.supplierInvoiceNo, inDate: toInput(r.inDate), qty: String(r.qty), awb: r.awb || '', labDipStatus: r.labDipStatus || '', label: `${r.poNo} · ${r.materialName}` })} className={btnSmall} aria-label={`Edit entry ${r.materialName}`}>
                             <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
                           <button type="button" onClick={() => voidEntry(r)} className={btnSmallDanger} aria-label={`Void entry ${r.materialName}`}>
@@ -468,20 +438,6 @@ function Receiving({ user }) {
                 <div>
                   <label className={labelCls}>Received quantity</label>
                   <input type="number" min={0} step="any" value={editing.qty} onChange={(e) => setEditing((s) => ({ ...s, qty: e.target.value }))} className={`${inputCls} text-right tabular-nums`} />
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className={labelCls}>ETD</label>
-                  <input type="date" value={editing.etd} onChange={(e) => setEditing((s) => ({ ...s, etd: e.target.value }))} className={`${inputCls} tabular-nums`} />
-                </div>
-                <div>
-                  <label className={labelCls}>ETA</label>
-                  <input type="date" value={editing.eta} onChange={(e) => setEditing((s) => ({ ...s, eta: e.target.value }))} className={`${inputCls} tabular-nums`} />
-                </div>
-                <div>
-                  <label className={labelCls}>ATA</label>
-                  <input type="date" value={editing.ata} onChange={(e) => setEditing((s) => ({ ...s, ata: e.target.value }))} className={`${inputCls} tabular-nums`} />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">

@@ -1,16 +1,20 @@
 /**
  * backend/controllers/DevelopmentControllers/receivingController.js
  *
- * Material Receiving Store. Receipts live in PurchaseOrders.receipts (embedded).
- * Shipments (PurchaseOrders.shipments) are NOT touched: logistics and receiving are independent.
+ * Material Receiving Store. Receipts live in PurchaseOrders.receipts (embedded) and are
+ * the ONE receiving record of the project: Development Order Tracking shows the same
+ * receipts as its receiving entries (one entry = one PO No. + one Supplier Invoice No.).
  *
- * - Every received line is its own receipt entry (one row = one entry).
+ * - Every received line is its own receipt row (one row = one material of an entry).
  * - Several invoices per PO, several entries per invoice: all fine.
  * - Over-delivery is allowed. `overQty` is the part of an entry that goes above the PO qty (shown red).
  * - Delete = void (voided: true). Voided entries stay, but do not count in any total.
  * - Received material is the stock of its style + model + season. It becomes free to use in any
  *   season when that season is completed on Stock Management (see stockController.js).
- * - ETD, ETA, ATA, AWB and Lab Dip Status are typed manually on the receiving form.
+ * - ETD, ETA, ATA, Type, Port and PKG are managed on Development Order Tracking (section 4), not here.
+ * - AWB and Lab Dip Status are typed manually on the receiving form and on Order Tracking.
+ * - Expected-only rows (qty 0, made on Order Tracking before arrival) are not listed here
+ *   until a received qty is entered for them.
  * - Any signed-in user can create, edit and void (no roles yet).
  */
 
@@ -38,13 +42,6 @@ const validQty = (v) => {
 };
 
 /** Optional date typed by hand (null when empty). */
-const readOptionalDate = (v, label) => {
-  if (v === null || v === undefined || v === '') return null;
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) throw new HttpError(400, `${label} is invalid.`);
-  return d;
-};
-
 const readLabDip = (v) => {
   const s = String(v || '').trim();
   if (!s) return '';
@@ -114,6 +111,7 @@ async function listReceipts(req, res, next) {
 
       for (const r of po.receipts) {
         if (r.voided && !includeVoided) continue;
+        if (!(Number(r.qty) > 0)) continue; // expected-only row of a receiving entry (not received yet)
         const line = lineOf.get(r.rowId) || {};
         out.push({
           poId: String(po._id),
@@ -131,9 +129,6 @@ async function listReceipts(req, res, next) {
           unit: line.unit || '',
           supplierInvoiceNo: r.supplierInvoiceNo,
           inDate: r.inDate,
-          etd: r.etd || null,
-          eta: r.eta || null,
-          ata: r.ata || null,
           awb: r.awb || '',
           labDipStatus: r.labDipStatus || '',
           qty: r.qty,
@@ -168,15 +163,13 @@ async function createReceipts(req, res, next) {
     const supplierInvoiceNo = String(req.body.supplierInvoiceNo || '').trim();
     if (!supplierInvoiceNo) throw new HttpError(400, 'Supplier invoice no is required.');
     const inDate = readDate(req.body.inDate, 'In date');
-    const etd = readOptionalDate(req.body.etd, 'ETD');
-    const eta = readOptionalDate(req.body.eta, 'ETA');
-    const ata = readOptionalDate(req.body.ata, 'ATA');
     const awb = String(req.body.awb || '').trim().slice(0, 120);
     const labDipStatus = readLabDip(req.body.labDipStatus);
 
     const lines = Array.isArray(req.body.lines) ? req.body.lines.filter((l) => Number(l.qty) > 0) : [];
     if (!lines.length) throw new HttpError(400, 'Enter a received quantity for at least one material.');
 
+    const invKey = supplierInvoiceNo.trim().toUpperCase();
     const batchId = crypto.randomUUID();
     const now = new Date();
     const by = whoIs(req.currentUser); // never trusted from the browser
@@ -184,6 +177,26 @@ async function createReceipts(req, res, next) {
       const poLine = po.lines.find((x) => x.rowId === l.rowId);
       if (!poLine) throw new HttpError(400, 'A material does not belong to this PO.');
       const qty = validQty(l.qty);
+      // Reuse an expected-only row of the same PO + invoice + material instead of adding a duplicate.
+      const placeholder = po.receipts.find(
+        (r) =>
+          !r.voided &&
+          r.rowId === poLine.rowId &&
+          !(Number(r.qty) > 0) &&
+          String(r.supplierInvoiceNo || '').trim().toUpperCase() === invKey
+      );
+      if (placeholder) {
+        placeholder.batchId = batchId;
+        placeholder.qty = qty;
+        placeholder.expectedQty = poLine.qty;
+        placeholder.inDate = inDate;
+        placeholder.awb = awb || placeholder.awb;
+        placeholder.labDipStatus = labDipStatus || placeholder.labDipStatus;
+        placeholder.updatedAt = now;
+        placeholder.updatedBy = by;
+        placeholder.history.push({ at: now, by: by.username, action: 'Created', qty, supplierInvoiceNo, inDate });
+        continue;
+      }
       po.receipts.push({
         receiptId: crypto.randomUUID(),
         batchId,
@@ -195,11 +208,9 @@ async function createReceipts(req, res, next) {
         buyer: po.customer,
         supplierInvoiceNo,
         inDate,
-        etd,
-        eta,
-        ata,
         awb,
         labDipStatus,
+        expectedQty: poLine.qty,
         qty,
         createdAt: now,
         createdBy: by,
@@ -215,7 +226,7 @@ async function createReceipts(req, res, next) {
   }
 }
 
-/** PATCH /receiving/:poId/:receiptId   body: { supplierInvoiceNo?, inDate?, qty?, etd?, eta?, ata?, awb?, labDipStatus? } */
+/** PATCH /receiving/:poId/:receiptId   body: { supplierInvoiceNo?, inDate?, qty?, awb?, labDipStatus? } */
 async function updateReceipt(req, res, next) {
   try {
     const po = await findDevPo(req.params.poId);
@@ -230,9 +241,6 @@ async function updateReceipt(req, res, next) {
     }
     if (req.body.inDate !== undefined) r.inDate = readDate(req.body.inDate, 'In date');
     if (req.body.qty !== undefined) r.qty = validQty(req.body.qty);
-    if (req.body.etd !== undefined) r.etd = readOptionalDate(req.body.etd, 'ETD');
-    if (req.body.eta !== undefined) r.eta = readOptionalDate(req.body.eta, 'ETA');
-    if (req.body.ata !== undefined) r.ata = readOptionalDate(req.body.ata, 'ATA');
     if (req.body.awb !== undefined) r.awb = String(req.body.awb || '').trim().slice(0, 120);
     if (req.body.labDipStatus !== undefined) r.labDipStatus = readLabDip(req.body.labDipStatus);
 

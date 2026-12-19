@@ -86,12 +86,11 @@ router.post('/receiving', authMiddleware, receivingController.createReceipts);
 router.patch('/receiving/:poId/:receiptId', authMiddleware, receivingController.updateReceipt);
 router.delete('/receiving/:poId/:receiptId', authMiddleware, receivingController.voidReceipt);
 
-// ---- Development: Order Tracking (BOM + POs + shipments) ----
+// ---- Development: Order Tracking (BOM + POs + unified receiving entries) ----
 router.get('/tracking/boms', authMiddleware, trackingController.listTrackingBoms);
 router.get('/tracking', authMiddleware, trackingController.getTracking);
-router.put('/tracking/shipment', authMiddleware, trackingController.saveShipment);
-router.patch('/tracking/receipt', authMiddleware, trackingController.updateReceiptDetails);
-router.delete('/tracking/shipment/:poId/:shipmentId', authMiddleware, trackingController.deleteShipment);
+router.put('/tracking/receiving', authMiddleware, trackingController.saveReceiving);
+router.delete('/tracking/receiving/:poId', authMiddleware, trackingController.voidReceiving);
 
 // ---- Sales: Style List (any signed-in user) ----
 // '/sales/styles/...' must stay above any future '/sales/styles/:id' GET route.

@@ -410,6 +410,7 @@ const shipmentSchema = new Schema(
     eta: { type: Date, default: null },
     inDate: { type: Date, default: null },
     invoiceNo: { type: String, trim: true, default: '', maxlength: 120 },
+    labDipStatus: { type: String, trim: true, enum: ['', 'Validated', 'Not Validated', 'N/A', 'Pending'], default: '' },
     lines: { type: [shipmentLineSchema], default: [] },
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: null },
@@ -439,14 +440,20 @@ const receiptSchema = new Schema(
     season: { type: String, trim: true, uppercase: true, default: '' },
     articleCode: { type: String, trim: true, default: '' },
     buyer: { type: String, trim: true, default: '' },
-    supplierInvoiceNo: { type: String, required: true, trim: true, maxlength: 120 },
-    inDate: { type: Date, required: true },
-    etd: { type: Date, default: null }, // typed manually on Material Receiving Store
+    // One receiving entry = one PO + one Supplier Invoice No. (Development Order Tracking).
+    supplierInvoiceNo: { type: String, trim: true, default: '', maxlength: 120 },
+    shipType: { type: String, trim: true, enum: [...SHIP_TYPES, ''], default: '' },
+    port: { type: String, trim: true, default: '', maxlength: 120 },
+    pkg: { type: String, trim: true, default: '', maxlength: 120 },
+    inDate: { type: Date, default: null }, // actual date the material arrives at the store
+    atd: { type: Date, default: null },
+    etd: { type: Date, default: null },
     eta: { type: Date, default: null },
     ata: { type: Date, default: null },
-    awb: { type: String, trim: true, default: '', maxlength: 120 },
+    awb: { type: String, trim: true, default: '', maxlength: 120 }, // BL / AWB no
     labDipStatus: { type: String, trim: true, enum: ['', 'Validated', 'Not Validated', 'N/A', 'Pending'], default: '' },
-    qty: { type: Number, required: true, min: 0.001 }, // NOT limited by the PO qty (over-delivery is allowed)
+    expectedQty: { type: Number, min: 0, default: 0 }, // expected qty before receiving
+    qty: { type: Number, min: 0, default: 0 }, // actual receiving qty; NOT limited by the PO qty (over-delivery is allowed)
     voided: { type: Boolean, default: false },
     voidedAt: { type: Date, default: null },
     voidedBy: { type: registeredBySchema, default: null },
